@@ -1,0 +1,18 @@
+cpe-ops-lab (edició docent de cpe-ops)
+Copyright 2026 MotherHacker (Humbert Costas)
+
+Aquest producte inclou programari derivat de CPEgenerator v2 / cpe-ops
+(https://github.com/motherhack3r/cpegenerator), versió 0.3.0, copiat de la
+revisió a798df6 d'aquell repositori. Copyright 2026 MotherHacker.
+
+Llicenciat sota Apache License, Version 2.0 (vegeu el fitxer LICENSE).
+Els fitxers copiats no s'han modificat, excepte:
+  - pyproject.toml: eliminats el bloc [tool.pytest.ini_options] i l'extra "dev"
+    (aquesta edició no inclou la suite de proves);
+  - docs/cli-reference.md: "--identity humbert" substituït per
+    "--identity <el-teu-nom>";
+  - docs/match-rules.md: eliminada una ruta local de l'autor (línia 87).
+
+Dades de demostració (data/inventory/demo/titles_demo.csv): mostra de títols
+extreta del repositori públic ubisoft/vulnmine (Apache-2.0); vegeu
+data/inventory/demo/PROVENANCE.md.

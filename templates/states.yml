@@ -1,0 +1,141 @@
+# cpe-ops record state machine
+#
+# Single source of truth for record states. Loaded by cpeops.states;
+# cpeops.states.guard(from, to, actor) refuses any transition not listed here,
+# and `cpeops audit --integrity` checks data/history.jsonl against it.
+#
+# Actors:
+#   pipeline  - cpeops resolve / enrich / generate / batch
+#   human     - a verdict in the review portal or `cpeops tracker --set-state`
+#               (requires identity + reason; written with actor=human)
+#   ingest    - cpeops ingest (custom dictionary write + index rebuild)
+#   integrity - cpeops audit --integrity (may only demote)
+#
+# Guards are names of checks implemented in cpeops.states (not free text):
+#   all_components_resolved   every active component >= thresholds[component].resolve,
+#                             bound CPE valid, version_source in {dict, range} or version == '*'
+#   candidates_listed         record.candidates non-empty (ambiguous) or reason set
+#   evidence_complete         every search-heuristic / agent-* component has >= 1 verified evidence
+#   rubric_candidate_ok       record.rubric.gates.candidate_ok is true
+#   cpe_valid                 stored CPE passes validate_formatted_string
+#   identity_present          actor identity and UTC timestamp present
+#   reason_present            a non-empty reason string
+#   index_has_cpe             the configured index returns the CPE after ingestion
+#   reopen_flag               pipeline invoked with --reopen, or human reopen
+#   assisted_stamp_ok         record.assisted present with a non-empty pipeline_version,
+#                             a boolean accepted_as_is, and identity matching the transition's
+
+version: 1
+
+states:
+  PENDING:
+    description: Record created or reopened; no stage completed.
+    terminal: false
+  RESOLVED:
+    description: Every active component resolved against an existing CPE with dictionary-backed sources.
+    terminal: true
+    reopenable: true
+  UNRESOLVED:
+    description: Pipeline exhausted without resolution or proposal (ambiguous, l2_failed, no_candidate).
+    terminal: false
+  UNVERIFIED:
+    description: A proposal exists but an L1/L2-sourced component lacks verified evidence.
+    terminal: false
+  CANDIDATE:
+    description: Proposal with complete evidence and rubric; awaiting human validation.
+    terminal: false
+  VALIDATED:
+    description: Human accepted the candidate (edits re-bound and re-validated); not yet in the dictionary.
+    terminal: false
+  REJECTED:
+    description: Human rejected the candidate with a reason.
+    terminal: true
+    reopenable: true
+  PUBLISHED:
+    description: Written to the custom dictionary and found by the index.
+    terminal: true
+  NOT_APPLICABLE:
+    description: Human verdict - not a software product (inventory noise). Addition to brief section 6, see ARCHITECTURE.md 11.5.
+    terminal: true
+    reopenable: true
+
+# Every allowed transition. Anything not listed is refused.
+transitions:
+  - {from: PENDING,        to: RESOLVED,       actor: pipeline,  guards: [all_components_resolved, cpe_valid]}
+  - {from: PENDING,        to: UNRESOLVED,     actor: pipeline,  guards: [reason_present]}
+  - {from: PENDING,        to: UNVERIFIED,     actor: pipeline,  guards: [reason_present]}
+  # F10.6 (D-21, 2026-08-30): generation is what finally uses this line.
+  # rubric_candidate_ok is the gate; a record whose vendor or product has no
+  # value is NOT a generation failure - generate writes nothing and leaves
+  # the record where it was (ARCHITECTURE.md 11.15.1).
+  - {from: PENDING,        to: CANDIDATE,      actor: pipeline,  guards: [evidence_complete, rubric_candidate_ok, cpe_valid]}
+  - {from: PENDING,        to: NOT_APPLICABLE, actor: human,     guards: [identity_present, reason_present]}
+  # F10.5 (D-16, 2026-08-27): human verdict over components (assisted gold, D-15).
+  # A verdict is an audited self-transition plus record.assisted - it never fakes
+  # resolution: confirm keeps every source, edit rewrites the component with
+  # human:<identity> (previous value to component.history[]), and export --gold
+  # reads the stamp, not the state (ARCHITECTURE.md 11.14).
+  - {from: PENDING,        to: PENDING,        actor: human,     guards: [identity_present, reason_present, assisted_stamp_ok, cpe_valid]}
+
+  - {from: RESOLVED,       to: PENDING,        actor: pipeline,  guards: [reopen_flag, reason_present]}
+  - {from: RESOLVED,       to: PENDING,        actor: human,     guards: [identity_present, reason_present]}
+  - {from: RESOLVED,       to: RESOLVED,       actor: human,     guards: [identity_present, reason_present, assisted_stamp_ok, cpe_valid]}
+  - {from: RESOLVED,       to: NOT_APPLICABLE, actor: human,     guards: [identity_present, reason_present]}
+
+  - {from: UNRESOLVED,     to: PENDING,        actor: pipeline,  guards: [reopen_flag]}
+  # D-29 (S-12, 2026-09-09): symmetric with UNVERIFIED (11.13.2);
+  # verdict.apply_edit(reopen=True) already assumed it — the table and the
+  # code disagreed. A review-band record (UNRESOLVED/ambiguous) needs a
+  # human way back into the pipeline to reach case A.
+  - {from: UNRESOLVED,     to: PENDING,        actor: human,     guards: [identity_present, reason_present]}
+  - {from: UNRESOLVED,     to: CANDIDATE,      actor: human,     guards: [identity_present, cpe_valid, rubric_candidate_ok]}
+  - {from: UNRESOLVED,     to: NOT_APPLICABLE, actor: human,     guards: [identity_present, reason_present]}
+  - {from: UNRESOLVED,     to: UNRESOLVED,     actor: human,     guards: [identity_present, reason_present, assisted_stamp_ok, cpe_valid]}
+
+  - {from: UNVERIFIED,     to: CANDIDATE,      actor: pipeline,  guards: [evidence_complete, rubric_candidate_ok, cpe_valid]}
+  - {from: UNVERIFIED,     to: CANDIDATE,      actor: human,     guards: [identity_present, evidence_complete, cpe_valid]}
+  - {from: UNVERIFIED,     to: UNRESOLVED,     actor: pipeline,  guards: [reason_present]}
+  # Decided 2026-08-24 (session 4a, ARCHITECTURE.md 11.13.2): without this line
+  # UNVERIFIED had no way back into the pipeline - a record whose proposal lacked
+  # verified evidence could never be re-enriched when new evidence (L1 URLs, a
+  # dictionary refresh) appeared. Reopened exactly like UNRESOLVED.
+  - {from: UNVERIFIED,     to: PENDING,        actor: pipeline,  guards: [reopen_flag]}
+  - {from: UNVERIFIED,     to: PENDING,        actor: human,     guards: [identity_present, reason_present]}
+  - {from: UNVERIFIED,     to: REJECTED,       actor: human,     guards: [identity_present, reason_present]}
+  - {from: UNVERIFIED,     to: UNVERIFIED,     actor: human,     guards: [identity_present, reason_present, assisted_stamp_ok, cpe_valid]}
+  - {from: UNVERIFIED,     to: NOT_APPLICABLE, actor: human,     guards: [identity_present, reason_present]}
+
+  - {from: CANDIDATE,      to: VALIDATED,      actor: human,     guards: [identity_present, cpe_valid]}
+  - {from: CANDIDATE,      to: REJECTED,       actor: human,     guards: [identity_present, reason_present]}
+  - {from: CANDIDATE,      to: UNVERIFIED,     actor: integrity, guards: [reason_present]}
+
+  - {from: VALIDATED,      to: PUBLISHED,      actor: ingest,    guards: [cpe_valid, index_has_cpe]}
+  - {from: VALIDATED,      to: CANDIDATE,      actor: integrity, guards: [reason_present]}
+
+  - {from: REJECTED,       to: PENDING,        actor: human,     guards: [identity_present, reason_present]}
+
+  - {from: NOT_APPLICABLE, to: PENDING,        actor: human,     guards: [identity_present, reason_present]}
+
+# Reasons are a closed vocabulary so the tracker can group them.
+reasons:
+  UNRESOLVED: [ambiguous, l2_failed, no_candidate, search_unavailable, invalid_cpe, not_generatable]
+  UNVERIFIED: [evidence_missing, evidence_unverified]
+  REJECTED:   [wrong_vendor, wrong_product, wrong_version, wrong_part, duplicate, not_software, other]
+  PENDING:    [reopen_dictionary_refresh, reopen_input_changed, reopen_new_evidence, reopen_manual, reopen_verdict_edited]
+  NOT_APPLICABLE: [not_software, inventory_noise, driver_bundle, update_package]
+  CANDIDATE:  [integrity_duplicate, integrity_invalid]   # demotions from VALIDATED
+  UNVERIFIED_FROM_CANDIDATE: [integrity_evidence_missing]
+  # F10.5 (D-16): verdict reasons, scoped to the self-transitions with
+  # <to>_FROM_<from> keys so they can never name a reopen.
+  PENDING_FROM_PENDING:       [verdict_confirmed, verdict_edited]
+  UNRESOLVED_FROM_UNRESOLVED: [verdict_confirmed, verdict_edited]
+  UNVERIFIED_FROM_UNVERIFIED: [verdict_confirmed, verdict_edited]
+  RESOLVED_FROM_RESOLVED:     [verdict_confirmed]
+
+# Who may write which files. Checked by cpeops audit --integrity and stated in AGENTS.md.
+write_authority:
+  dictionaries/custom/: [ingest]
+  data/aliases.yml:     [ingest]
+  data/records/:        [pipeline, human, ingest, integrity]
+  data/history.jsonl:   [pipeline, human, ingest, integrity]
+  data/tracker.md:      [render]          # never hand-edited

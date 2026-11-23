@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>cpeops verdict</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Segoe UI, sans-serif; margin: 0; display: flex; height: 100vh;
+         color: #1a1a1a; background: #f5f5f5; }
+  #sidebar { width: 340px; border-right: 1px solid #ccc; overflow-y: auto; background: #fff;
+             display: flex; flex-direction: column; }
+  #sidebar header { padding: 10px 12px; border-bottom: 1px solid #ddd; font-size: 13px; color: #444; }
+  #lookup { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid #ddd; }
+  #lookup input { flex: 1; font-size: 12px; padding: 4px 6px; }
+  #lookup button { font-size: 12px; padding: 4px 8px; }
+  #tabs { display: flex; border-bottom: 1px solid #ddd; }
+  #tabs button { flex: 1; padding: 8px; border: none; background: #fafafa; cursor: pointer; font-size: 12px;
+                border-bottom: 2px solid transparent; }
+  #tabs button.active { background: #fff; border-bottom-color: #2a7; font-weight: bold; }
+  #tabs button:disabled { color: #bbb; cursor: default; }
+  .tabpane { display: none; flex: 1; overflow-y: auto; }
+  .tabpane.active { display: block; }
+  #sidebar ul { list-style: none; margin: 0; padding: 0; }
+  #sidebar li { padding: 8px 12px; border-bottom: 1px solid #eee; cursor: pointer; font-size: 13px; }
+  #sidebar li:hover { background: #eef; }
+  #sidebar li.active { background: #dde; font-weight: bold; }
+  #sidebar li.no-record { color: #999; cursor: default; }
+  #sidebar li .meta { color: #888; font-size: 11px; }
+  #main { flex: 1; overflow-y: auto; padding: 20px 28px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h3 { margin: 18px 0 6px; font-size: 14px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 12px; color: #fff; background: #666; }
+  .badge.RESOLVED { background: #2a7; } .badge.PENDING { background: #888; }
+  .badge.UNRESOLVED, .badge.UNVERIFIED { background: #d90; }
+  .badge.CANDIDATE { background: #06c; } .badge.VALIDATED { background: #2a7; }
+  .badge.REJECTED { background: #c33; } .badge.NOT_APPLICABLE { background: #999; }
+  table { border-collapse: collapse; margin: 10px 0; width: 100%; }
+  th, td { border: 1px solid #ddd; padding: 5px 8px; font-size: 13px; text-align: left; }
+  th { background: #fafafa; }
+  input[type=text] { font-size: 13px; padding: 3px 5px; width: 100%; }
+  select.small { font-size: 12px; padding: 3px; }
+  .evidence { font-size: 12px; color: #444; background: #fafafa; border: 1px solid #eee; padding: 6px 8px;
+              margin: 4px 0; }
+  .evidence a { word-break: break-all; }
+  .actions { margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { font-size: 13px; padding: 6px 14px; cursor: pointer; border: 1px solid #999; border-radius: 4px;
+           background: #fff; }
+  button.primary { background: #2a7; color: #fff; border-color: #196; }
+  button.danger { background: #c33; color: #fff; border-color: #922; }
+  button.link { border: none; background: none; color: #06c; padding: 2px 4px; text-decoration: underline; }
+  #error { color: #c33; margin: 8px 0; font-size: 13px; white-space: pre-wrap; }
+  #notice { color: #196; background: #e7f6ef; border: 1px solid #bde5d2; padding: 6px 10px;
+            margin: 8px 0; font-size: 13px; border-radius: 4px; }
+  #progress { font-size: 12px; color: #666; }
+  select { font-size: 13px; padding: 4px; }
+  .context { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .context label { display: block; font-size: 12px; color: #444; margin-bottom: 3px; }
+  .context textarea { width: 100%; font-size: 13px; font-family: inherit; padding: 5px 6px; min-height: 92px;
+                      resize: vertical; }
+  .hint { font-size: 12px; color: #666; margin: 6px 0; }
+  .context .hint { grid-column: 1 / -1; margin: 0; }
+  .context .hint code { background: #eee; padding: 0 3px; }
+  .refs-list { font-size: 12px; margin: 4px 0 0; padding-left: 18px; }
+  .refs-list a { word-break: break-all; }
+  .block-ok { color: #196; } .block-warn { color: #a60; } .block-bad { color: #c33; font-weight: bold; }
+  .alt-form { display: grid; grid-template-columns: 60px 1fr 1fr 1fr 1fr 1fr auto; gap: 6px; align-items: end;
+             margin: 8px 0; }
+  .alt-form label { display: block; font-size: 11px; color: #666; }
+  .alt-list { font-size: 12px; }
+  .gate-blocking { background: #fee; }
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <header>
+    <div id="identity"></div>
+  </header>
+  <div id="lookup">
+    <input id="lookupInput" type="text" placeholder="jump to record (input_id or title)">
+    <button id="lookupBtn">Go</button>
+  </div>
+  <div id="tabs">
+    <button id="tabQueueBtn" class="active">Components</button>
+    <button id="tabCandidatesBtn">Candidates</button>
+  </div>
+  <div id="tabQueue" class="tabpane active">
+    <div id="progress" style="padding:6px 12px;"></div>
+    <ul id="queue"></ul>
+  </div>
+  <div id="tabCandidates" class="tabpane">
+    <div id="candProgress" style="padding:6px 12px;"></div>
+    <ul id="candidates"></ul>
+  </div>
+</div>
+<div id="main">
+  <p>Select a record, or jump to one by id/title.</p>
+</div>
+<script>
+let state = { queue: null, candidates: null, current: null };
+
+function api(path, opts) {
+  return fetch(path, opts).then(async r => {
+    const body = await r.json();
+    return { ok: r.ok, status: r.status, body };
+  });
+}
+
+function esc(s) {
+  return (s == null ? "" : String(s)).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+}
+
+// --------------------------------------------------------------------- tabs
+
+document.getElementById("tabQueueBtn").onclick = () => switchTab("queue");
+document.getElementById("tabCandidatesBtn").onclick = () => switchTab("candidates");
+
+function switchTab(which) {
+  document.getElementById("tabQueueBtn").classList.toggle("active", which === "queue");
+  document.getElementById("tabCandidatesBtn").classList.toggle("active", which === "candidates");
+  document.getElementById("tabQueue").classList.toggle("active", which === "queue");
+  document.getElementById("tabCandidates").classList.toggle("active", which === "candidates");
+}
+
+// ------------------------------------------------------------- v1: queue list
+
+function loadQueue() {
+  return api("/api/queue").then(({ status, body }) => {
+    if (status === 404) {
+      document.getElementById("tabQueueBtn").disabled = true;
+      document.getElementById("progress").textContent = "(no --queue configured)";
+      return;
+    }
+    state.queue = body;
+    document.getElementById("identity").textContent = "identity: " + body.identity;
+    document.getElementById("progress").textContent =
+      body.pending.length + " pending / " + body.total + " total "
+      + "(" + body.blind_closed + " blind closed, " + body.done + " assisted done)";
+    const ul = document.getElementById("queue");
+    ul.innerHTML = "";
+    body.pending.forEach(row => {
+      const li = document.createElement("li");
+      li.dataset.inputId = row.input_id;
+      li.textContent = "#" + row.index + "  " + row.title + (row.state ? "  [" + row.state + "]" : "");
+      if (!row.has_record) {
+        li.classList.add("no-record");
+        li.title = "no record yet — run cpeops batch --stage l0 over the queue first";
+      } else {
+        li.onclick = () => selectRecord(row.input_id, li);
+      }
+      ul.appendChild(li);
+    });
+  });
+}
+
+// -------------------------------------------------------- v2: candidates list (§10.2)
+
+function loadCandidates() {
+  return api("/api/candidates").then(({ status, body }) => {
+    if (status === 404) {
+      document.getElementById("tabCandidatesBtn").disabled = true;
+      document.getElementById("candProgress").textContent = "(no --candidates configured)";
+      return;
+    }
+    state.candidates = body;
+    document.getElementById("candProgress").textContent = body.total + " in CANDIDATE, lowest rubric block first";
+    const ul = document.getElementById("candidates");
+    ul.innerHTML = "";
+    body.items.forEach(item => {
+      const li = document.createElement("li");
+      li.dataset.inputId = item.input_id;
+      li.innerHTML = esc(item.input) + '<div class="meta">case ' + esc(item.case)
+        + " · min block " + item.min_rubric_score
+        + (item.vendor_variant_blocked ? " · variant of " + esc(item.vendor_variant_blocked) : "") + "</div>";
+      li.onclick = () => selectRecord(item.input_id, li);
+      ul.appendChild(li);
+    });
+  });
+}
+
+function selectRecord(inputId, liEl) {
+  document.querySelectorAll("#sidebar li").forEach(el => el.classList.remove("active"));
+  if (liEl) liEl.classList.add("active");
+  return api("/api/record/" + inputId).then(({ body }) => {
+    if (!body.ok) { renderError(body.error); return; }
+    state.current = body;
+    renderRecord(body);
+  });
+}
+
+document.getElementById("lookupBtn").onclick = () => {
+  const raw = document.getElementById("lookupInput").value.trim();
+  if (!raw) return;
+  if (/^[0-9a-f]{16}$/.test(raw)) { selectRecord(raw, null); return; }
+  // Not an input_id: match against titles already fetched for the open tabs
+  // (queue rows carry .title, candidates items carry .input). No client-side
+  // reimplementation of cpeops.records.input_id_for's sha1(clean(text)) --
+  // that normalization lives server-side only; an exact/lowercased match
+  // against loaded rows is the only lookup this UI attempts.
+  const needle = raw.toLowerCase();
+  const fromQueue = (state.queue ? state.queue.pending : []) || [];
+  const fromCandidates = (state.candidates ? state.candidates.items : []) || [];
+  let hit = fromQueue.find(r => r.title && r.title.toLowerCase() === needle);
+  if (!hit) hit = fromCandidates.find(r => r.input && r.input.toLowerCase() === needle);
+  if (!hit) {
+    renderError("no loaded row matches that title exactly — paste the input_id instead, "
+      + "or open the Queue/Candidates tab that holds it first");
+    return;
+  }
+  selectRecord(hit.input_id, null);
+};
+
+function renderNotice(msg) {
+  const main = document.getElementById("main");
+  let box = document.getElementById("notice");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "notice";
+    main.prepend(box);
+  }
+  box.textContent = msg || "";
+}
+
+function editedComponents(rec) {
+  return EDITABLE_ORDER.filter(n =>
+    ((rec.components[n] || {}).source || "").startsWith("human:"));
+}
+
+function renderError(msg) {
+  const main = document.getElementById("main");
+  let box = document.getElementById("error");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "error";
+    main.appendChild(box);
+  }
+  box.textContent = msg || "";
+}
+
+const EDITABLE_ORDER = ["part", "vendor", "product", "version", "update", "edition",
+                       "language", "sw_edition", "target_sw", "target_hw", "other"];
+const NOT_APPLICABLE_REASONS = ["not_software", "inventory_noise", "driver_bundle", "update_package"];
+const REJECT_REASONS = ["wrong_vendor", "wrong_product", "wrong_version", "wrong_part",
+                        "duplicate", "not_software", "other"];
+const ALTERNATIVE_RELATIONS = ["component_identity", "host_platform", "vendor_variant", "renamed", "other"];
+
+function renderRecord(rec) {
+  const main = document.getElementById("main");
+  main.innerHTML = "";
+  const err = document.createElement("div");
+  err.id = "error";
+  main.appendChild(err);
+
+  const h = document.createElement("h1");
+  h.textContent = rec.input;
+  main.appendChild(h);
+
+  const badge = document.createElement("span");
+  badge.className = "badge " + rec.state;
+  badge.textContent = rec.state + (rec.state_reason ? " (" + rec.state_reason + ")" : "");
+  main.appendChild(badge);
+
+  if (rec.assisted) {
+    const p = document.createElement("p");
+    p.textContent = "already verdicted: accepted_as_is=" + rec.assisted.accepted_as_is
+      + " by " + rec.assisted.identity + " at " + rec.assisted.at
+      + " (pipeline " + rec.assisted.pipeline_version + ") — re-verdicting overwrites the stamp"
+      + (editedComponents(rec).length ? "; this record was edited, so Confirm is disabled (D-17): use Save edit." : ".");
+    main.appendChild(p);
+  }
+
+  const cpeP = document.createElement("p");
+  cpeP.textContent = "cpe: " + (rec.cpe || "(none)");
+  main.appendChild(cpeP);
+
+  // ----------------------------------------------------- F10.6: proposal + rubric (§10.2)
+  if (rec.proposal) {
+    const h2p = document.createElement("h3");
+    h2p.textContent = "generated proposal — case " + esc(rec.proposal.case);
+    main.appendChild(h2p);
+    const pp = document.createElement("p");
+    pp.innerHTML = "proposed cpe: <code>" + esc(rec.proposal.cpe) + "</code>"
+      + (rec.proposal.vendor_variant_blocked
+         ? " — vendor variant of <b>" + esc(rec.proposal.vendor_variant_blocked) + "</b> (demoted from case C)" : "");
+    main.appendChild(pp);
+  }
+  if (rec.rubric) {
+    const h2r = document.createElement("h3");
+    h2r.textContent = "rubric";
+    main.appendChild(h2r);
+    const blocking = new Set((rec.rubric.gates && rec.rubric.gates.blocking) || []);
+    const rtable = document.createElement("table");
+    rtable.innerHTML = "<tr><th>block</th><th>score</th><th>evidence</th></tr>";
+    ["A", "B", "C", "D", "E", "F", "G"].forEach(b => {
+      const block = rec.rubric[b];
+      if (!block) return;
+      const tr = document.createElement("tr");
+      if (blocking.has(b)) tr.classList.add("gate-blocking");
+      const cls = block.score >= 5 ? "block-ok" : block.score >= 3 ? "block-warn" : "block-bad";
+      tr.innerHTML = "<td>" + b + "</td><td class='" + cls + "'>" + block.score + "</td><td>" + esc(block.evidence) + "</td>";
+      rtable.appendChild(tr);
+    });
+    main.appendChild(rtable);
+    const gp = document.createElement("p");
+    const ok = rec.rubric.gates && rec.rubric.gates.candidate_ok;
+    gp.innerHTML = "gate: <b class='" + (ok ? "block-ok" : "block-bad") + "'>"
+      + (ok ? "candidate_ok" : "blocked (" + Array.from(blocking).join(", ") + ")") + "</b>";
+    main.appendChild(gp);
+  }
+
+  const table = document.createElement("table");
+  table.innerHTML = "<tr><th>component</th><th>value</th><th>source</th><th>confidence</th></tr>";
+  const inputs = {};
+  EDITABLE_ORDER.forEach(name => {
+    const comp = rec.components[name] || { editable: true };
+    const tr = document.createElement("tr");
+    const tdName = document.createElement("td");
+    tdName.textContent = name;
+    tr.appendChild(tdName);
+    const tdVal = document.createElement("td");
+    if (comp.editable) {
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.value = comp.value || "";
+      inp.dataset.name = name;
+      inputs[name] = inp;
+      tdVal.appendChild(inp);
+    } else {
+      tdVal.textContent = comp.value == null ? "" : comp.value;
+    }
+    tr.appendChild(tdVal);
+    const tdSrc = document.createElement("td");
+    tdSrc.textContent = comp.source || "";
+    tr.appendChild(tdSrc);
+    const tdConf = document.createElement("td");
+    tdConf.textContent = comp.confidence == null ? "" : comp.confidence;
+    tr.appendChild(tdConf);
+    table.appendChild(tr);
+  });
+  main.appendChild(table);
+
+  if (rec.candidates && rec.candidates.length) {
+    const h2 = document.createElement("h3");
+    h2.textContent = "top-5 candidates";
+    main.appendChild(h2);
+    const ctable = document.createElement("table");
+    // F-43: part first -- it is what a human scans a candidate row for
+    // first (a/o/h changes the whole meaning of the pair), score/cpes/
+    // deprecated come after vendor/product.
+    ctable.innerHTML = "<tr><th>part</th><th>vendor</th><th>product</th><th>score</th><th>cpes</th><th>deprecated</th></tr>";
+    rec.candidates.forEach(c => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td>" + esc(c.part) + "</td><td>" + esc(c.vendor) + "</td><td>" + esc(c.product)
+        + "</td><td>" + c.score + "</td>";
+      // F-39 (S-12/F11.3): the cpes count expands, under this row, every
+      // dictionary entry of the pair (GET /api/pair) so "known pair, wrong
+      // version" (rehearsal 1: adobe:after_effects, 46 CPEs, none at the
+      // input's version 11) is obvious without a second tool.
+      const tdCpes = document.createElement("td");
+      const cpesBtn = document.createElement("button");
+      cpesBtn.className = "link";
+      cpesBtn.textContent = String(c.cpes);
+      cpesBtn.title = "expand the dictionary entries for this pair";
+      let expandRow = null;
+      let allEntries = [];
+      const renderEntries = (filterText) => {
+        const tbody = expandRow.querySelector("tbody");
+        tbody.innerHTML = "";
+        const needle = (filterText || "").trim().toLowerCase();
+        const shown = needle ? allEntries.filter(e => e.cpe.toLowerCase().includes(needle)) : allEntries;
+        shown.forEach(e => {
+          const row = document.createElement("tr");
+          row.innerHTML = "<td><code>" + esc(e.cpe) + "</code></td><td>" + esc(e.version) + "</td>"
+            + "<td>" + esc(e.part) + "</td><td>" + e.deprecated + "</td><td>" + esc(e.dictionary) + "</td>";
+          const useTd = document.createElement("td");
+          const useBtn = document.createElement("button");
+          useBtn.textContent = "use";
+          useBtn.title = "fill product above with this entry";
+          // F-47 (S-12/F11.3): version is deliberately NOT filled -- I-3
+          // says version comes only from the input, and filling it from a
+          // dictionary entry silently replaces "the input's version is
+          // new" with "the input's version matches this old entry",
+          // which routes case_for() straight past case A into B.
+          useBtn.onclick = () => {
+            if (inputs.product) inputs.product.value = c.product;
+          };
+          useTd.appendChild(useBtn);
+          row.appendChild(useTd);
+          tbody.appendChild(row);
+        });
+        if (!shown.length) {
+          tbody.insertAdjacentHTML("beforeend", "<tr><td colspan=6>" + (needle ? "(no match)" : "(no entries)") + "</td></tr>");
+        }
+      };
+      cpesBtn.onclick = () => {
+        if (expandRow) { expandRow.remove(); expandRow = null; return; }
+        expandRow = document.createElement("tr");
+        const etd = document.createElement("td");
+        etd.colSpan = 6;
+        etd.textContent = "loading…";
+        expandRow.appendChild(etd);
+        tr.after(expandRow);
+        api("/api/pair?vendor=" + encodeURIComponent(c.vendor) + "&product=" + encodeURIComponent(c.product))
+          .then(({ body }) => {
+            if (!body.ok) { etd.textContent = "error: " + body.error; return; }
+            // F-43: sorted by version (natural: "9.4.11" before "10.0"),
+            // then cpe, so the version the input actually needs is easy to
+            // scan for instead of dictionary-insertion order.
+            allEntries = (body.entries || []).slice().sort((a, b) =>
+              a.version.localeCompare(b.version, undefined, { numeric: true, sensitivity: "base" })
+              || a.cpe.localeCompare(b.cpe));
+            etd.innerHTML = "";
+            const filterWrap = document.createElement("div");
+            const filterInp = document.createElement("input");
+            filterInp.type = "text";
+            filterInp.placeholder = "filter cpe…";
+            filterInp.style.cssText = "width: 220px; margin-bottom: 4px;";
+            filterInp.oninput = () => renderEntries(filterInp.value);
+            filterWrap.appendChild(filterInp);
+            etd.appendChild(filterWrap);
+            const inner = document.createElement("table");
+            inner.innerHTML = "<thead><tr><th>cpe</th><th>version</th><th>part</th><th>deprecated</th>"
+              + "<th>dictionary</th><th></th></tr></thead><tbody></tbody>";
+            etd.appendChild(inner);
+            renderEntries("");
+          });
+      };
+      tdCpes.appendChild(cpesBtn);
+      tr.appendChild(tdCpes);
+      const tdDep = document.createElement("td");
+      tdDep.textContent = c.deprecated;
+      tr.appendChild(tdDep);
+      ctable.appendChild(tr);
+    });
+    main.appendChild(ctable);
+  }
+
+  // ------------------------------------------------------------ alternatives (D-20, §10.2)
+  const h2a = document.createElement("h3");
+  h2a.textContent = "alternatives (deferred verdicts, max 5)";
+  main.appendChild(h2a);
+  const altList = document.createElement("ul");
+  altList.className = "alt-list";
+  (rec.alternatives || []).forEach(a => {
+    const li = document.createElement("li");
+    li.textContent = a.relation + " = " + a.cpe + (a.reason ? "  — " + a.reason : "");
+    altList.appendChild(li);
+  });
+  if (!(rec.alternatives || []).length) {
+    const li = document.createElement("li");
+    li.textContent = "(none)";
+    altList.appendChild(li);
+  }
+  main.appendChild(altList);
+
+  const pendingAlternatives = [];
+  if ((rec.alternatives || []).length < 5) {
+    const altForm = document.createElement("div");
+    altForm.className = "alt-form";
+    const mk = (label, sel) => {
+      const wrap = document.createElement("div");
+      const l = document.createElement("label"); l.textContent = label;
+      wrap.appendChild(l); wrap.appendChild(sel);
+      return wrap;
+    };
+    const partSel = document.createElement("select"); partSel.className = "small";
+    ["a", "o", "h"].forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v; partSel.appendChild(o); });
+    const vendorInp = document.createElement("input"); vendorInp.type = "text";
+    const productInp = document.createElement("input"); productInp.type = "text";
+    const versionInp = document.createElement("input"); versionInp.type = "text";
+    const relSel = document.createElement("select"); relSel.className = "small";
+    ALTERNATIVE_RELATIONS.forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v; relSel.appendChild(o); });
+    const reasonInp = document.createElement("input"); reasonInp.type = "text"; reasonInp.placeholder = "reason (optional)";
+    const addBtn = document.createElement("button");
+    addBtn.textContent = "Stage alternative";
+    addBtn.onclick = (ev) => {
+      ev.preventDefault();
+      if (!vendorInp.value.trim() || !productInp.value.trim() || !versionInp.value.trim()) {
+        renderError("alternative: vendor, product and version are required"); return;
+      }
+      pendingAlternatives.push({ part: partSel.value, vendor: vendorInp.value.trim(),
+        product: productInp.value.trim(), version: versionInp.value.trim(),
+        relation: relSel.value, reason: reasonInp.value.trim() || null });
+      const li = document.createElement("li");
+      li.textContent = "(staged, saved with next Save edit) " + relSel.value + " = " + partSel.value + ":"
+        + vendorInp.value.trim() + ":" + productInp.value.trim() + ":" + versionInp.value.trim();
+      altList.appendChild(li);
+      vendorInp.value = ""; productInp.value = ""; versionInp.value = ""; reasonInp.value = "";
+    };
+    altForm.appendChild(mk("part", partSel));
+    altForm.appendChild(mk("vendor", vendorInp));
+    altForm.appendChild(mk("product", productInp));
+    altForm.appendChild(mk("version", versionInp));
+    altForm.appendChild(mk("relation", relSel));
+    altForm.appendChild(mk("reason", reasonInp));
+    altForm.appendChild(addBtn);
+    main.appendChild(altForm);
+  }
+
+  const evidenceItems = [];
+  Object.keys(rec.components).forEach(name => {
+    (rec.components[name].evidence || []).forEach(e => evidenceItems.push({ component: name, ...e }));
+  });
+  if (evidenceItems.length) {
+    const h3 = document.createElement("h3");
+    h3.textContent = "evidence";
+    main.appendChild(h3);
+    evidenceItems.forEach(e => {
+      const div = document.createElement("div");
+      div.className = "evidence";
+      div.innerHTML = "<b>" + esc(e.component) + "</b> — <a href=\"" + esc(e.url) + "\" target=\"_blank\">"
+        + esc(e.url) + "</a> (verified: " + e.verified + ")<br>" + esc(e.snippet);
+      main.appendChild(div);
+    });
+  }
+
+  // D-19: annotator note + refs travel with every action; prefilled from the
+  // current stamp so a re-verdict keeps (and can extend) the context
+  const ctx = document.createElement("div");
+  ctx.className = "context";
+  const noteWrap = document.createElement("div");
+  const noteLabel = document.createElement("label");
+  noteLabel.textContent = "note — why this triple, what the pipeline missed (saved with Confirm / Save edit / Not software)";
+  const noteArea = document.createElement("textarea");
+  noteArea.id = "note";
+  noteArea.placeholder = "parent=vendor:product\nalias=other_vendor_name\nalso=vendor:embedded_product\nupdate=… target_hw=… target_sw=…\nwhy=free text";
+  noteArea.value = (rec.assisted && rec.assisted.note) || "";
+  noteWrap.appendChild(noteLabel);
+  noteWrap.appendChild(noteArea);
+  ctx.appendChild(noteWrap);
+  const refsWrap = document.createElement("div");
+  const refsLabel = document.createElement("label");
+  refsLabel.textContent = "refs — URLs you consulted, one per line (annotator references, not evidence)";
+  const refsArea = document.createElement("textarea");
+  refsArea.id = "refs";
+  refsArea.placeholder = "https://…";
+  refsArea.value = ((rec.assisted && rec.assisted.refs) || []).join("\n");
+  refsWrap.appendChild(refsLabel);
+  refsWrap.appendChild(refsArea);
+  if (rec.assisted && rec.assisted.refs && rec.assisted.refs.length) {
+    const ul = document.createElement("ul");
+    ul.className = "refs-list";
+    rec.assisted.refs.forEach(u => {
+      const li = document.createElement("li");
+      li.innerHTML = "<a href=\"" + esc(u) + "\" target=\"_blank\" rel=\"noopener\">" + esc(u) + "</a>";
+      ul.appendChild(li);
+    });
+    refsWrap.appendChild(ul);
+  }
+  ctx.appendChild(refsWrap);
+  const hint = document.createElement("div");
+  hint.className = "hint";
+  hint.innerHTML = "Type component values <b>raw</b> (<code>proset/wireless_wifi</code>, <code>endress+hauser</code>) — the binder escapes them; "
+    + "the version must be verbatim from the title or <code>*</code>. Note lines <code>key=value</code> are mined later; anything else is free text.";
+  ctx.appendChild(hint);
+  main.appendChild(ctx);
+
+  // F-40(d) + F-41 (S-12/F11.3): a known pair (vendor and product both
+  // dictionary-sourced) with no version in the input is exactly the case-A
+  // shape (ARCHITECTURE.md §11.15, "known pair, new version") -- once the
+  // record is UNRESOLVED/UNVERIFIED for some other reason (e.g. ambiguous
+  // between two sibling products), the fastest path is reopen -> PENDING,
+  // then `cpeops generate` makes the candidate.
+  if (["UNRESOLVED", "UNVERIFIED"].includes(rec.state)) {
+    const pairKnown = ((rec.components.vendor || {}).source || "").startsWith("dict:")
+      && ((rec.components.product || {}).source || "").startsWith("dict:");
+    const versionAbsent = !(rec.components.version || {}).value;
+    if (pairKnown && versionAbsent) {
+      const pairHint = document.createElement("p");
+      pairHint.className = "hint";
+      pairHint.textContent = "known pair · new version — reopen, then `generate` makes the case-A candidate";
+      main.appendChild(pairHint);
+    }
+  }
+
+  const context = () => ({ note: noteArea.value, refs: refsArea.value });
+
+  const actions = document.createElement("div");
+  actions.className = "actions";
+
+  if (rec.state === "CANDIDATE") {
+    // -------------------------------------------------------- v2 actions (§10.2)
+    const validateBtn = document.createElement("button");
+    validateBtn.className = "primary";
+    validateBtn.textContent = "Validate";
+    validateBtn.onclick = () => submitVerdict({ input_id: rec.input_id, action: "validate" });
+    actions.appendChild(validateBtn);
+
+    const rejectSel = document.createElement("select");
+    REJECT_REASONS.forEach(r => { const o = document.createElement("option"); o.value = r; o.textContent = r; rejectSel.appendChild(o); });
+    actions.appendChild(rejectSel);
+    const rejectBtn = document.createElement("button");
+    rejectBtn.className = "danger";
+    rejectBtn.textContent = "Reject";
+    rejectBtn.onclick = () => submitVerdict({ input_id: rec.input_id, action: "reject", reason: rejectSel.value });
+    actions.appendChild(rejectBtn);
+  }
+
+  if (rec.state === "NOT_APPLICABLE") {
+    // ----------------------------------------------------------- F-13 (§10.3)
+    const reopenBtn = document.createElement("button");
+    reopenBtn.className = "primary";
+    reopenBtn.textContent = "Reopen";
+    reopenBtn.title = "withdraws the not-software verdict and clears the stamp (F-13)";
+    reopenBtn.onclick = () => submitVerdict({ input_id: rec.input_id, action: "reopen" });
+    actions.appendChild(reopenBtn);
+  }
+
+  if (["PENDING", "RESOLVED", "UNRESOLVED", "UNVERIFIED"].includes(rec.state)) {
+    // -------------------------------------------------------------- v1 actions
+    const edited = editedComponents(rec);
+    if (!edited.length) {
+      const confirmBtn = document.createElement("button");
+      confirmBtn.className = "primary";
+      confirmBtn.textContent = "Confirm";
+      confirmBtn.onclick = () => submitVerdict({ input_id: rec.input_id, action: "confirm", ...context() });
+      actions.appendChild(confirmBtn);
+    }
+
+    // F-41 (S-12/F11.3): the edit payload is shared between "Save edit" and
+    // its "& reopen -> PENDING" variant -- only the `reopen` flag differs
+    // (apply_edit reopens UNRESOLVED/UNVERIFIED -> PENDING before writing
+    // the edit exactly like it already does for RESOLVED, same reason
+    // reopen_verdict_edited, when asked to).
+    const buildEditPayload = (reopen) => {
+      const edits = {};
+      EDITABLE_ORDER.forEach(name => {
+        const inp = inputs[name];
+        if (!inp) return;
+        const val = inp.value.trim();
+        if (val && val !== ((rec.components[name] || {}).value || "")) edits[name] = val;
+      });
+      if (!Object.keys(edits).length && !pendingAlternatives.length) {
+        if (edited.length) {
+          // re-affirm: resubmit the current human-edited values unchanged, so the
+          // stamp goes back to accepted_as_is=false (fix for the pre-D-17 damage)
+          edited.forEach(name => { edits[name] = rec.components[name].value; });
+        } else {
+          renderError("edit: change at least one field, or stage an alternative, first");
+          return null;
+        }
+      }
+      const payload = { input_id: rec.input_id, action: "edit", edits, ...context() };
+      if (pendingAlternatives.length) payload.alternatives = pendingAlternatives;
+      if (reopen) payload.reopen = true;
+      return payload;
+    };
+
+    const editBtn = document.createElement("button");
+    editBtn.textContent = edited.length ? "Save edit (re-affirm)" : "Save edit";
+    if (edited.length) editBtn.className = "primary";
+    editBtn.onclick = () => {
+      const payload = buildEditPayload(false);
+      if (payload) submitVerdict(payload);
+    };
+    actions.appendChild(editBtn);
+
+    if (["UNRESOLVED", "UNVERIFIED"].includes(rec.state)) {
+      // F-41: the pair is fixed -> the next legal move is generate, which
+      // only accepts PENDING (§11.13.1's "case A") -- this variant does
+      // both in one click instead of Save edit, then a separate Reopen.
+      const editReopenBtn = document.createElement("button");
+      editReopenBtn.className = "primary";
+      editReopenBtn.textContent = "Save edit & reopen → PENDING";
+      editReopenBtn.title = "reopen_verdict_edited: put this back in the pipeline as PENDING, ready for `cpeops generate`";
+      editReopenBtn.onclick = () => {
+        const payload = buildEditPayload(true);
+        if (payload) submitVerdict(payload);
+      };
+      actions.appendChild(editReopenBtn);
+
+      // F-41(b): a plain reopen with no edit -- the pair may already be
+      // right (from an earlier edit, or the dictionary), only the state
+      // needed moving.
+      const reopenToPendingBtn = document.createElement("button");
+      reopenToPendingBtn.textContent = "Reopen → PENDING";
+      reopenToPendingBtn.title = "put this back in the pipeline as PENDING (reopen_manual), no edit";
+      reopenToPendingBtn.onclick = () => submitVerdict({ input_id: rec.input_id, action: "reopen" });
+      actions.appendChild(reopenToPendingBtn);
+    }
+
+    const reasonSel = document.createElement("select");
+    NOT_APPLICABLE_REASONS.forEach(r => {
+      const opt = document.createElement("option");
+      opt.value = r; opt.textContent = r;
+      reasonSel.appendChild(opt);
+    });
+    actions.appendChild(reasonSel);
+
+    const naBtn = document.createElement("button");
+    naBtn.className = "danger";
+    naBtn.textContent = "Not software";
+    naBtn.onclick = () => submitVerdict({ input_id: rec.input_id, action: "not_software", reason: reasonSel.value, ...context() });
+    actions.appendChild(naBtn);
+  }
+
+  const skipBtn = document.createElement("button");
+  skipBtn.textContent = "Skip";
+  skipBtn.onclick = () => {
+    state.current = null;
+    document.getElementById("main").innerHTML = "<p>Select a record, or jump to one by id/title.</p>";
+    Promise.all([loadQueue(), loadCandidates()]);
+  };
+  actions.appendChild(skipBtn);
+
+  main.appendChild(actions);
+}
+
+function submitVerdict(payload) {
+  api("/api/verdict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+    .then(({ body }) => {
+      if (!body.ok) { renderError(body.error); return; }
+      const saved = "verdict saved: " + payload.action + " → " + body.input_id + " [" + body.state
+        + (body.assisted ? ", accepted_as_is=" + body.assisted.accepted_as_is : "")
+        + (body.assisted && body.assisted.note ? ", note" : "")
+        + (body.assisted && body.assisted.refs && body.assisted.refs.length ? ", " + body.assisted.refs.length + " ref(s)" : "")
+        + "]";
+      Promise.all([loadQueue(), loadCandidates()]).then(() => {
+        const nextQueue = ((state.queue || {}).pending || []).find(r => r.has_record);
+        const nextCandidate = ((state.candidates || {}).items || [])[0];
+        const next = nextQueue || nextCandidate;
+        if (next) {
+          const li = Array.from(document.querySelectorAll("#sidebar li"))
+            .find(el => el.dataset.inputId === next.input_id);
+          selectRecord(next.input_id, li).then(() => renderNotice(saved));
+        } else {
+          document.getElementById("main").innerHTML =
+            "<div id='notice'>" + esc(saved) + "</div><p>Nothing left pending in either queue.</p>";
+        }
+      });
+    });
+}
+
+// F-36 (S-12/F11.3): /?record=<id> opens ANY record by id, whether or not
+// it is in the loaded queue/candidates list -- selectRecord already fetches
+// straight from /api/record/<id>, so a deep link works the same as a click.
+const deepLinkId = new URLSearchParams(location.search).get("record");
+Promise.all([loadQueue(), loadCandidates()]).then(() => {
+  if (deepLinkId) selectRecord(deepLinkId, null);
+});
+</script>
+</body>
+</html>

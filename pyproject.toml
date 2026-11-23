@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cpegen"
+version = "0.3.0"
+description = "CPEgenerator v2 - generate and validate CPE 2.3 names from free-text software titles (LLM proposes, code validates)"
+requires-python = ">=3.10"
+dependencies = [
+    "requests>=2.28",
+]
+
+[project.scripts]
+cpegen = "cpeops.cli:main"
+cpeops = "cpeops.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+cpegen = ["*.html"]
+cpeops = ["*.html"]

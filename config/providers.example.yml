@@ -1,0 +1,146 @@
+# cpe-ops provider configuration - EXAMPLE
+#
+# Copy to config/providers.yml (gitignored) and edit. Secrets are never written
+# here: every *_env key names an environment variable that holds the value.
+#
+# Contract (ARCHITECTURE.md section 5):
+#   - one method per call: complete_json(system, user, schema) -> one JSON object
+#   - structured output requested where supported, and schema-validated by code regardless
+#   - no tools, one component per call, for every provider including anthropic
+#   - every answer is stamped source = "<task-prefix>:<provider>/<model>"
+#
+# Model ids below are the ones measured in data/benchmarks/ (local) or placeholders
+# (<...>) to replace with the current model id of your account. Replacing a model
+# id is a recorded decision (ROADMAP) because it invalidates calibration.
+
+version: 1
+
+providers:
+  # Local OpenAI-compatible endpoint: LM Studio (default), Ollama, vLLM.
+  local:
+    type: openai-compatible            # openai-compatible | lmstudio | anthropic | mock | replay
+    base_url: http://localhost:1234/v1
+    api_key_env: LOCAL_API_KEY         # optional; LM Studio ignores it
+    structured_output: json_schema     # json_schema | json_object | none
+    timeout_s: 120                     # CPEGEN_LLM_TIMEOUT overrides at runtime
+    max_tokens: 512
+    temperature: 0
+    extra: {}                          # passed through in the request body (e.g. {"reasoning": "off"})
+
+  # LM Studio native REST (/api/v1/chat): needed when a hybrid reasoning model
+  # (qwen3-8b) must run with reasoning off; the /v1 endpoint ignores that setting.
+  lmstudio:
+    type: lmstudio
+    base_url: http://127.0.0.1:1234
+    structured_output: json_schema
+    timeout_s: 120
+    max_tokens: 512
+    temperature: 0
+    reasoning: "off"                   # falls back to the Qwen3 /no_think switch on HTTP 400
+
+  anthropic:
+    type: anthropic
+    api_key_env: ANTHROPIC_API_KEY
+    structured_output: none            # Messages API: JSON enforced by prompt + code validation
+    timeout_s: 60
+    max_tokens: 1024
+    temperature: 0
+
+  # Offline providers for tests and reproducible reruns.
+  mock:
+    type: mock
+  replay:
+    type: replay
+    path_env: CPEGEN_REPLAY_FILE       # JSON keyed by input_id -> component -> answer
+
+# Which provider/model each pipeline task uses. retries = extra attempts after the first.
+tasks:
+  enrich-l2:                           # high volume, one component per call
+    provider: local
+    model: qwen3-4b-instruct-2507      # gold-1k benchmark 2026-08-05: instruct, no reasoning, seconds per call
+    retries: 2
+  generate-a:
+    provider: none                     # deterministic: pair known, version from the input
+  generate-b:                          # vendor known, product new; vendor naming sample as context
+    provider: local
+    model: qwen3-8b
+    retries: 1
+  generate-c:                          # vendor new: highest risk, high tier, always human-reviewed
+    provider: anthropic
+    model: <high-tier model id>
+    retries: 1
+  audit:
+    provider: anthropic
+    model: <high-tier model id>
+    retries: 0
+
+# L1 search (ARCHITECTURE.md 4.3). One interface, interchangeable implementations.
+search:
+  provider: brave                      # brave | serpapi | session | none
+                                        # session (4c, 2026-08-25): L1 never searches itself —
+                                        # cache-only, fed by `cpeops search --import` (the
+                                        # interactive session's own tools). A cache miss is
+                                        # `status: unavailable`, never a live call.
+  api_key_env: BRAVE_API_KEY           # SERPAPI_API_KEY for serpapi; unused by session/none
+  cache_dir: data/cache/search
+  ttl_days: 30
+  max_results: 10
+  aggregators_file: config/aggregators.txt   # domains never used as vendor evidence
+
+# Page fetch for L2 context (ARCHITECTURE.md 4.4).
+fetch:
+  cache_dir: data/cache/fetch
+  max_urls: 3
+  max_tokens: 3000                     # per prompt, all sources together
+  timeout_s: 20
+  user_agent: "cpe-ops/0.1 (+https://github.com/motherhack3r/cpegenerator)"
+  allow_non_vendor_domains: true       # aggregators are still fetchable as context, never as vendor evidence
+
+# Official dictionary source (ARCHITECTURE.md 4.9, Config page). The snapshot under
+# index.official_snapshot is built from it by `cpegen dict --build`; the view shows
+# key presence (never the key), snapshot date and whether a refresh is due.
+sources:
+  official:
+    api: https://services.nvd.nist.gov/rest/json/cpes/2.0
+    api_key_env: NVD_API_KEY           # 0.7 s throttle with a key, 6.5 s without
+    refresh_days: 30                   # "refresh due" badge when the snapshot is older
+    cache: data/cache/nvd_cache.json
+
+# Lookup index backend (ARCHITECTURE.md 3.2).
+index:
+  backend: local                       # local | kg
+  official_snapshot: data/cache/cpe_dictionary.jsonl.gz   # -> dictionaries/official/ after the layout move
+  ranges: data/cache/cpe_ranges.jsonl.gz
+  terms: data/cache/cpe_terms.json.gz
+  custom:                              # shown on the Config page with origin, entry count, last published_at
+    - dictionaries/custom/motherhacker.jsonl            # tracked (MotherHacker community); origin = file stem
+    # - /path/outside/the/repo/<client>.jsonl           # HDATA material, never in the repo
+  kg:                                  # only read when backend = kg
+    url_env: NEO4J_URL
+    user_env: NEO4J_USER
+    password_env: NEO4J_PASSWORD
+    database_env: NEO4J_DATABASE
+    fulltext_index: platform_vp        # playbook section 10.1; hybrid Lucene + Dice query when present
+
+# Enrichment policy and jobs (ARCHITECTURE.md 4.9). Below-threshold is the
+# precondition for L1/L2; this decides whether they run unattended.
+policy:
+  auto_enrich: none                    # none | l1 | l1+l2   (none = wait for Enrich / `batch --stage`)
+  budget:
+    tokens_per_run: 200000             # a batch stops (records stay PENDING/UNRESOLVED) when exceeded (session 3)
+    tokens_per_record: 40000           # ~6 L2 calls: measured 2026-08-22, one call = ~2.5k tokens of rules+body
+                                       # (modes/_shared.md + batch/enrich-prompt.md) + <= 3k of sources + answer
+    l2_calls_per_record: 6             # 3 components x (1 + 2 retries) at most
+    transport_failures_per_record: 6   # calls that never reached the model (dead endpoint, 401, timeout);
+                                       # counted apart from l2_calls_per_record so a recovered endpoint
+                                       # resumes the record without a reset (decision 2026-08-24, session 3).
+                                       # Per launch (D-26/F-25, 2026-09-09): a fresh job always starts at
+                                       # zero — this bounds one launch, not the record's lifetime ledger.
+  estimate:                            # used before spending when no job history exists yet
+    l2_tokens_per_call: 4000
+    l1_tokens_per_call: 0
+  job_timeout_s: 900                   # running jobs older than this are marked failed: timeout
+  jobs_dir: data/jobs
+  launch:                              # the portal's own queue (F-26/D-25, S-10b); a session's own
+                                       # `cpeops batch` from the terminal is unaffected
+    max_concurrent: 1                  # 1-2 in local with LM Studio; the 3rd collapses (F-26, measured)

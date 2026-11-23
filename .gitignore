@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+
+# Eines de sessió i entorn local
+.claude/
+.remember/
+.env
+
+# Configuració local (pot dur claus per nom de variable) i sortides
+config/providers.yml
+out/
+
+# Dades generades per cpeops (cada alumne les crea en el seu --data)
+data/cache/
+data/records/
+data/jobs/
+data/captures/
+data/history.jsonl
+data/tracker.md
+data/dictionaries/custom/

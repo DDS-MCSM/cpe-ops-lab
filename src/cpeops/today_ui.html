@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>cpeops today</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, Segoe UI, sans-serif; margin: 0; display: flex; height: 100vh;
+         color: #1a1a1a; background: #f5f5f5; }
+  #sidebar { width: 220px; border-right: 1px solid #ccc; background: #fff; overflow-y: auto; }
+  #sidebar header { padding: 10px 12px; border-bottom: 1px solid #ddd; font-size: 13px; color: #444; }
+  #sidebar nav a { display: block; padding: 8px 12px; font-size: 13px; color: #333; text-decoration: none;
+                   border-bottom: 1px solid #eee; cursor: pointer; }
+  #sidebar nav a.active { background: #eef; font-weight: bold; }
+  #sidebar nav a:hover { background: #f0f0f8; }
+  #main { flex: 1; overflow-y: auto; padding: 18px 26px; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
+  .section { display: none; }
+  .section.active { display: block; }
+  table { border-collapse: collapse; margin: 6px 0 16px; width: 100%; }
+  th, td { border: 1px solid #ddd; padding: 5px 8px; font-size: 12.5px; text-align: left; }
+  th { background: #fafafa; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 3px; font-size: 11px; color: #fff;
+           background: #666; }
+  .badge.free { background: #2a7; }
+  .badge.cost { background: #a60; }
+  .badge.running { background: #06c; }
+  .badge.done { background: #2a7; }
+  .badge.failed, .badge.cancelled { background: #c33; }
+  .badge.queued { background: #888; }
+  .badge.skipped { background: #a80; }
+  .badge.review { background: #96c; }
+  .badge.ready { background: #2a7; }
+  .badge.RESOLVED { background: #2a7; }
+  .badge.VALIDATED { background: #06c; }
+  .badge.PUBLISHED { background: #196; }
+  button { font-size: 12.5px; padding: 4px 10px; cursor: pointer; border: 1px solid #999; border-radius: 4px;
+           background: #fff; }
+  button.primary { background: #2a7; color: #fff; border-color: #196; }
+  button.danger { background: #c33; color: #fff; border-color: #922; }
+  select.small { font-size: 12px; padding: 2px; }
+  #error { color: #c33; margin: 8px 0; font-size: 13px; white-space: pre-wrap; }
+  #notice { color: #196; background: #e7f6ef; border: 1px solid #bde5d2; padding: 6px 10px;
+            margin: 8px 0; font-size: 13px; border-radius: 4px; }
+  .muted { color: #888; font-size: 12px; }
+  .kv { font-size: 12.5px; margin: 2px 0; }
+  .kv b { display: inline-block; min-width: 160px; }
+  .ok-yes { color: #196; font-weight: bold; }
+  .ok-no { color: #c33; font-weight: bold; }
+  .refresh { font-size: 11px; color: #999; float: right; }
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <header><div id="identity"></div></header>
+  <nav>
+    <a data-section="candidates" class="active">Candidates</a>
+    <a data-section="resolved">Resolved</a>
+    <a data-section="pipeline">In pipeline</a>
+    <a data-section="workers">Workers</a>
+    <a data-section="usage">Usage</a>
+    <a data-section="config">Config</a>
+  </nav>
+</div>
+<div id="main">
+  <div id="error"></div>
+  <div id="notice" style="display:none;"></div>
+
+  <div id="sec-candidates" class="section active">
+    <h1>Candidates <span class="refresh" id="refreshedAt"></span></h1>
+    <p class="muted">Awaiting your decision — generated proposals, lowest rubric block first.</p>
+    <table id="tblCandidates"><tr><th>input</th><th>case</th><th>cpe</th><th>min block</th><th>action</th></tr></table>
+  </div>
+
+  <div id="sec-resolved" class="section">
+    <h1>Resolved <span id="resolvedFreeCount" class="muted"></span></h1>
+    <p class="muted">RESOLVED / VALIDATED / PUBLISHED records — the "0 tokens" badge is
+      computed from the jobs ledger, not assumed (F-46: a validated/published record never
+      disappears from here).</p>
+    <table id="tblResolved"><tr><th>state</th><th>input</th><th>origin</th><th>cpe</th><th>rule</th>
+      <th title="dictionary layer that answered (LayeredDictionary), or custom:&lt;origin&gt; once published">dictionary</th>
+      <th>cost</th><th>verdict</th></tr></table>
+  </div>
+
+  <div id="sec-pipeline" class="section">
+    <h1>In pipeline</h1>
+    <p class="muted">PENDING / UNRESOLVED / UNVERIFIED — launch Enrich (L0/L1/L2) on one record.
+      &nbsp; state <select id="fltState" class="small"></select>
+      &nbsp; reason <select id="fltReason" class="small"></select>
+      &nbsp; <span id="pipeCount"></span></p>
+    <table id="tblPipeline"><tr><th>input</th><th>state</th><th>reason</th><th>tag</th><th>updated</th><th>action</th></tr></table>
+  </div>
+
+  <div id="sec-workers" class="section">
+    <h1>Workers</h1>
+    <p class="muted">Jobs currently <code>running</code>.</p>
+    <table id="tblWorkers"><tr><th>job</th><th>record</th><th>stage</th><th>step</th><th>tokens</th></tr></table>
+    <h2>Launches</h2>
+    <p class="muted">Every batch launched from this portal (F-24) — a <span class="badge failed">failed</span>
+      launch shows why without opening a terminal; a <span class="badge skipped">skipped</span> launch
+      (F-34) means nothing was eligible (terminal / already done / nothing askable), not an error.</p>
+    <table id="tblLaunches"><tr><th>state</th><th>title</th><th>stage</th><th>records</th><th>jobs</th><th>duration</th>
+      <th>queued</th><th>log</th></tr></table>
+    <div id="launchLog" class="muted" style="display:none; white-space:pre-wrap; background:#fff;
+         border:1px solid #ddd; padding:8px; margin:4px 0 16px; font-family:monospace; font-size:11.5px;"></div>
+    <h2>Recent jobs</h2>
+    <table id="tblJobs"><tr><th>job</th><th>status</th><th>title</th><th>record</th><th>stage</th><th>result</th><th>tokens</th><th>updated</th></tr></table>
+  </div>
+
+  <div id="sec-usage" class="section">
+    <h2>Last 24h</h2>
+    <div id="usage24h"></div>
+    <h2>Last 7d (by origin)</h2>
+    <div id="usage7d"></div>
+  </div>
+
+  <div id="sec-config" class="section">
+    <h2>Providers &amp; tasks</h2>
+    <div id="cfgProviders"></div>
+    <h2>Search / fetch / index</h2>
+    <div id="cfgSearch"></div>
+    <h2>Official source</h2>
+    <div id="cfgOfficial"></div>
+    <h2>Thresholds</h2>
+    <div id="cfgThresholds"></div>
+  </div>
+</div>
+<script>
+function api(path, opts) {
+  return fetch(path, opts).then(async r => {
+    const body = await r.json();
+    return { ok: r.ok, status: r.status, body };
+  });
+}
+function esc(s) {
+  return (s == null ? "" : String(s)).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+}
+function renderError(msg) { document.getElementById("error").textContent = msg || ""; }
+let noticeTimer = null;
+function renderNotice(msg) {
+  const box = document.getElementById("notice");
+  if (noticeTimer) { clearTimeout(noticeTimer); noticeTimer = null; }
+  if (!msg) { box.style.display = "none"; box.innerHTML = ""; return; }
+  box.style.display = "block";
+  box.innerHTML = "";
+  const span = document.createElement("span");
+  span.textContent = msg;
+  box.appendChild(span);
+  const close = document.createElement("span");
+  close.textContent = "×";
+  close.title = "dismiss";
+  close.style.cssText = "cursor:pointer; float:right; font-weight:bold; margin-left:10px;";
+  close.onclick = () => renderNotice("");
+  box.appendChild(close);
+  noticeTimer = setTimeout(() => renderNotice(""), 8000);   // F-38: auto-dismiss
+}
+
+document.querySelectorAll("#sidebar nav a").forEach(a => {
+  a.onclick = () => {
+    document.querySelectorAll("#sidebar nav a").forEach(x => x.classList.remove("active"));
+    document.querySelectorAll(".section").forEach(x => x.classList.remove("active"));
+    a.classList.add("active");
+    document.getElementById("sec-" + a.dataset.section).classList.add("active");
+    if (a.dataset.section === "config") loadConfig();
+  };
+});
+
+function submitVerdict(payload, onDone) {
+  api("/api/verdict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
+    .then(({ body }) => {
+      if (!body.ok) { renderError(body.error); return; }
+      renderNotice("verdict saved: " + payload.action + " -> " + body.input_id + " [" + body.state + "]");
+      loadToday();
+      if (onDone) onDone(body);
+    });
+}
+
+function launchJob(recordId, stage) {
+  api("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ record_ids: [recordId], stage: stage }) })
+    .then(({ body }) => {
+      if (!body.ok) { renderError(body.error); return; }
+      const status = body.state === "queued" ? "queued (position " + body.position + ")" : "running (pid " + body.pid + ")";
+      renderNotice(stage + " on " + recordId + " -> " + status + ", batch " + (body.batch_id || "?") + " — see Workers > Launches"
+        + (body.log ? " · log: " + body.log : ""));
+      setTimeout(loadToday, 1500);
+    });
+}
+
+function renderCandidates(c) {
+  const t = document.getElementById("tblCandidates");
+  t.innerHTML = "<tr><th>input</th><th>case</th><th>cpe</th><th>min block</th><th>action</th></tr>";
+  (c.items || []).forEach(item => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td>" + esc(item.input) + "</td><td>" + esc(item.case) + "</td><td><code>"
+      + esc(item.cpe) + "</code></td><td>" + item.min_rubric_score + "</td>";
+    const td = document.createElement("td");
+    const vBtn = document.createElement("button");
+    vBtn.className = "primary"; vBtn.textContent = "Validate";
+    vBtn.onclick = () => submitVerdict({ input_id: item.input_id, action: "validate" });
+    const rBtn = document.createElement("button");
+    rBtn.className = "danger"; rBtn.textContent = "Reject";
+    rBtn.style.marginLeft = "4px";
+    rBtn.onclick = () => submitVerdict({ input_id: item.input_id, action: "reject", reason: "other" });
+    td.appendChild(vBtn); td.appendChild(rBtn);
+    tr.appendChild(td);
+    t.appendChild(tr);
+  });
+  if (!(c.items || []).length) t.insertAdjacentHTML("beforeend", "<tr><td colspan=5 class='muted'>nothing waiting</td></tr>");
+}
+
+function verdictLink(inputId) {
+  return "<a href='/?record=" + encodeURIComponent(inputId) + "' target='_blank'>verdict</a>";
+}
+
+// UI polish (S-12/F11.3): a human label for the M-code, the code itself kept
+// as a tooltip -- same mapping wherever a rule appears (Resolved's rule
+// column, Recent jobs' result column when a job has no single component).
+const RULE_LABELS = {
+  M1: "exact match", M1A: "match (alias)", M1B: "known pair · new version",
+  "M1B-range": "known pair · version in range", M1C: "new CPE (validated)",
+  M2: "candidate (product)", M2B: "candidate (vendor)", M4: "no signal",
+};
+function ruleLabel(code) {
+  if (!code) return "";
+  return "<span title='" + esc(code) + "'>" + esc(RULE_LABELS[code] || code) + "</span>";
+}
+
+function renderResolved(r) {
+  const t = document.getElementById("tblResolved");
+  t.innerHTML = "<tr><th>state</th><th>input</th><th>origin</th><th>cpe</th><th>rule</th>"
+    + "<th title='dictionary layer that answered (LayeredDictionary), or custom:&lt;origin&gt; once published'>dictionary</th>"
+    + "<th>cost</th><th>verdict</th></tr>";
+  const items = r.items || [];
+  // F-46: the "resolved at 0 tokens" counter is the L0-free claim (F-37) --
+  // scoped to state RESOLVED only, never VALIDATED/PUBLISHED (those always
+  // went through a human verdict, and case B/C cost tokens by design).
+  const freeCount = items.filter(i => i.state === "RESOLVED" && i.tokens === 0).length;
+  document.getElementById("resolvedFreeCount").textContent =
+    items.length ? "(" + freeCount + " resolved at 0 tokens)" : "";
+  items.slice(0, 200).forEach(item => {
+    const tr = document.createElement("tr");
+    const badge = item.tokens > 0
+      ? "<span class='badge cost'>" + item.tokens + " tokens</span>"
+      : "<span class='badge free'>0 tokens</span>";
+    tr.innerHTML = "<td><span class='badge " + esc(item.state) + "'>" + esc(item.state) + "</span></td>"
+      + "<td>" + esc(item.input) + "</td><td>" + esc(item.origin) + "</td>"
+      + "<td><code>" + esc(item.cpe || "") + "</code></td><td>" + ruleLabel(item.rule)
+      + "</td><td>" + esc(item.dictionary_source || "") + "</td><td>" + badge + "</td>"
+      + "<td>" + verdictLink(item.input_id) + "</td>";
+    t.appendChild(tr);
+  });
+}
+
+let lastPipeline = null;
+let pipeFilter = { state: "", reason: "" };
+let pipeSort = { key: "", dir: 1 };   // "" = server order (updated_at ascending)
+const PIPE_COLS = [["input", "input"], ["state", "state"], ["reason", "state_reason"], ["tag", "tag"], ["updated", "updated_at"]];
+
+function fillFilter(sel, values, current) {
+  const opts = [""].concat(Array.from(new Set(values)).sort());
+  const sig = opts.join("|");
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    sel.innerHTML = "";
+    opts.forEach(v => { const o = document.createElement("option"); o.value = v; o.textContent = v || "(all)"; sel.appendChild(o); });
+  }
+  sel.value = opts.indexOf(current) >= 0 ? current : "";
+}
+
+function renderPipeline(p) {
+  lastPipeline = p;
+  const t = document.getElementById("tblPipeline");
+  const all = p.items || [];
+  fillFilter(document.getElementById("fltState"), all.map(i => i.state), pipeFilter.state);
+  fillFilter(document.getElementById("fltReason"), all.map(i => i.state_reason || "(L0 proposal)"), pipeFilter.reason);
+  let items = all.filter(i => (!pipeFilter.state || i.state === pipeFilter.state)
+    && (!pipeFilter.reason || (i.state_reason || "(L0 proposal)") === pipeFilter.reason));
+  if (pipeSort.key) {
+    items = items.slice().sort((a, b) => {
+      const ka = a[pipeSort.key] || "", kb = b[pipeSort.key] || "";
+      return (ka < kb ? -1 : ka > kb ? 1 : 0) * pipeSort.dir;
+    });
+  }
+  document.getElementById("pipeCount").textContent = items.length + " / " + all.length;
+  t.innerHTML = "";
+  const hr = document.createElement("tr");
+  PIPE_COLS.forEach(([label, key]) => {
+    const th = document.createElement("th");
+    th.textContent = label + (pipeSort.key === key ? (pipeSort.dir === 1 ? " \u25b2" : " \u25bc") : "");
+    th.style.cursor = "pointer";
+    th.title = "click to sort (again: reverse; server order restored on filter change only)";
+    th.onclick = () => { pipeSort = pipeSort.key === key ? { key, dir: -pipeSort.dir } : { key, dir: 1 }; if (lastPipeline) renderPipeline(lastPipeline); };
+    hr.appendChild(th);
+  });
+  const thA = document.createElement("th"); thA.textContent = "action"; hr.appendChild(thA);
+  t.appendChild(hr);
+  items.slice(0, 200).forEach(item => {
+    const tr = document.createElement("tr");
+    // F-36 (complete, S-12/F11.3): every in-pipeline row -- PENDING,
+    // UNRESOLVED, UNVERIFIED alike -- gets a verdict link, not only
+    // UNRESOLVED/evidence_unverified (the first cut missed PENDING and
+    // UNVERIFIED rows with another reason, e.g. Intel/FileZilla in
+    // rehearsal 1). "Can Enrich do anything more?" (tag/enrich_disabled,
+    // F-35) and "is there something for a human to look at?" (this link)
+    // are different questions -- every pipeline row answers the second one.
+    // F-41: "ready" (a PENDING record with a human-fixed vendor/product) is
+    // shown as "ready for generate" -- the tag *value* stays a single word
+    // (it doubles as the CSS class name), only the label is multi-word.
+    const tagLabel = item.tag === "ready" ? "ready for generate" : item.tag;
+    const tag = (item.tag ? "<span class='badge " + esc(item.tag) + "'>" + esc(tagLabel) + "</span> " : "")
+      + verdictLink(item.input_id);
+    tr.innerHTML = "<td>" + esc(item.input) + "</td><td><span class='badge'>" + esc(item.state)
+      + "</span></td><td>" + (item.state_reason ? esc(item.state_reason) : "<span class='muted'>(L0 proposal)</span>")
+      + "</td><td>" + tag + "</td><td class='muted'>" + esc((item.updated_at || "").slice(11, 19)) + "</td>";
+    const td = document.createElement("td");
+    const sel = document.createElement("select"); sel.className = "small";
+    ["l0", "l1", "l2"].forEach(s => { const o = document.createElement("option"); o.value = s; o.textContent = s; sel.appendChild(o); });
+    sel.value = "l2";
+    const btn = document.createElement("button");
+    btn.textContent = "Enrich";
+    btn.onclick = () => launchJob(item.input_id, sel.value);
+    if (item.enrich_disabled) {
+      sel.disabled = true; btn.disabled = true;
+      btn.title = item.tag === "review" ? "needs a human verdict first"
+        : item.tag === "ready" ? "already fixed — run cpeops generate, not Enrich"
+        : "already has a live launch";
+    }
+    td.appendChild(sel); td.appendChild(btn);
+    tr.appendChild(td);
+    t.appendChild(tr);
+  });
+}
+
+document.getElementById("fltState").onchange = e => { pipeFilter.state = e.target.value; if (lastPipeline) renderPipeline(lastPipeline); };
+document.getElementById("fltReason").onchange = e => { pipeFilter.reason = e.target.value; if (lastPipeline) renderPipeline(lastPipeline); };
+
+function renderWorkers(w, jobs) {
+  const t = document.getElementById("tblWorkers");
+  t.innerHTML = "<tr><th>job</th><th>record</th><th>stage</th><th>step</th><th>tokens</th></tr>";
+  w.forEach(j => {
+    const tokens = (j.usage.in || 0) + (j.usage.out || 0) + (j.usage.reasoning || 0);
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td>" + esc(j.job_id) + "</td><td>" + esc(j.record) + "</td><td>" + esc(j.stage)
+      + (j.component ? ":" + esc(j.component) : "") + "</td><td>" + esc(j.last_step || "") + "</td><td>" + tokens + "</td>";
+    t.appendChild(tr);
+  });
+  if (!w.length) t.insertAdjacentHTML("beforeend", "<tr><td colspan=5 class='muted'>nobody working right now</td></tr>");
+
+  const jt = document.getElementById("tblJobs");
+  jt.innerHTML = "<tr><th>job</th><th>status</th><th>title</th><th>record</th><th>stage</th><th>result</th><th>tokens</th><th>updated</th></tr>";
+  (jobs || []).slice(0, 30).forEach(j => {
+    const tokens = (j.usage.in || 0) + (j.usage.out || 0) + (j.usage.reasoning || 0);
+    const tr = document.createElement("tr");
+    // result: a component write ("vendor -> microsoft") when the job named one;
+    // otherwise (L0 / resolve-again) fall back to the record's current match
+    // rule, same label mapping as the Resolved tab (F-37/UI polish).
+    const resultCell = j.result ? esc(j.result) : (j.rule ? ruleLabel(j.rule) : "<span class='muted'>—</span>");
+    tr.innerHTML = "<td>" + esc(j.job_id) + "</td><td><span class='badge " + esc(j.status) + "'>" + esc(j.status)
+      + "</span></td><td>" + esc(j.title || "") + "</td><td>" + esc(j.record) + "</td><td>" + esc(j.stage)
+      + "</td><td>" + resultCell + "</td><td>" + tokens
+      + "</td><td>" + esc(j.updated_at) + "</td>";
+    jt.appendChild(tr);
+  });
+}
+
+function fmtDuration(startedAt, finishedAt) {
+  if (!startedAt) return "";
+  const start = new Date(startedAt).getTime();
+  const end = finishedAt ? new Date(finishedAt).getTime() : Date.now();
+  const s = Math.max(0, Math.round((end - start) / 1000));
+  return s < 60 ? s + "s" : Math.floor(s / 60) + "m" + (s % 60) + "s";
+}
+
+function toggleLaunchLog(launchId, btn) {
+  const box = document.getElementById("launchLog");
+  if (box.dataset.launchId === launchId && box.style.display !== "none") {
+    box.style.display = "none";
+    box.dataset.launchId = "";
+    return;
+  }
+  api("/api/jobs/launches/" + encodeURIComponent(launchId) + "/log?tail=40").then(({ body }) => {
+    if (!body.ok) { renderError(body.error); return; }
+    box.textContent = (body.lines || []).join("\n") || "(empty log)";
+    box.style.display = "block";
+    box.dataset.launchId = launchId;
+  });
+}
+
+function renderLaunches(launches) {
+  const t = document.getElementById("tblLaunches");
+  t.innerHTML = "<tr><th>state</th><th>title</th><th>stage</th><th>records</th><th>jobs</th><th>duration</th><th>queued</th><th>log</th></tr>";
+  (launches || []).slice(0, 30).forEach(l => {
+    const jobsTxt = l.jobs ? ("done " + l.jobs.done + " / failed " + l.jobs.failed
+      + (l.jobs.cancelled ? " / cancelled " + l.jobs.cancelled : "")) : "—";
+    const stateTxt = l.state === "queued" ? "queued (#" + l.position + ")" : l.state;
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td><span class='badge " + esc(l.state) + "'>" + esc(stateTxt) + "</span></td>"
+      + "<td>" + esc(l.titles || "") + "</td>"
+      + "<td>" + esc(l.stage) + "</td><td>" + (l.record_ids || []).length + "</td>"
+      + "<td>" + esc(jobsTxt) + "</td><td>" + fmtDuration(l.started_at || l.queued_at, l.finished_at) + "</td>"
+      + "<td class='muted'>" + esc((l.queued_at || "").slice(11, 19)) + "</td>";
+    const td = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.textContent = "log";
+    btn.onclick = () => toggleLaunchLog(l.launch_id, btn);
+    td.appendChild(btn);
+    tr.appendChild(td);
+    t.appendChild(tr);
+    if ((l.state === "failed" || l.state === "skipped") && l.error) {
+      const err = document.createElement("tr");
+      const color = l.state === "failed" ? "#c33" : "#a80";
+      err.innerHTML = "<td colspan=8 style='color:" + color + "; white-space:pre-wrap;'>" + esc(l.error) + "</td>";
+      t.appendChild(err);
+    }
+  });
+  if (!(launches || []).length) t.insertAdjacentHTML("beforeend", "<tr><td colspan=8 class='muted'>no launches yet</td></tr>");
+}
+
+function loadLaunches() {
+  api("/api/jobs/launches").then(({ body }) => {
+    if (!body.ok) return;   // no Launcher configured: leave the table as-is
+    renderLaunches(body.launches);
+  });
+}
+
+function renderUsage(u) {
+  const fmt = (rep, byLabel) => {
+    let html = "<table><tr><th>" + byLabel + "</th><th>jobs</th><th>calls</th><th>tokens</th></tr>";
+    Object.keys(rep.groups || {}).sort().forEach(k => {
+      const g = rep.groups[k];
+      html += "<tr><td>" + esc(k) + "</td><td>" + g.jobs + "</td><td>" + g.calls + "</td><td>" + g.tokens + "</td></tr>";
+    });
+    html += "<tr><td><b>total</b></td><td>" + rep.total.jobs + "</td><td>" + rep.total.calls + "</td><td>" + rep.total.tokens + "</td></tr>";
+    html += "</table>";
+    return html;
+  };
+  document.getElementById("usage24h").innerHTML = fmt(u["24h"], "scope");
+  document.getElementById("usage7d").innerHTML = fmt(u["7d"], "origin");
+}
+
+function loadToday() {
+  return api("/api/today").then(({ body }) => {
+    if (!body.ok) { renderError(body.error); return; }
+    document.getElementById("identity").textContent = "identity: " + body.identity;
+    document.getElementById("refreshedAt").textContent = "updated " + new Date().toLocaleTimeString();
+    renderCandidates(body.candidates);
+    renderResolved(body.resolved_for_free);
+    renderPipeline(body.in_pipeline);
+    api("/api/jobs").then(({ body: jb }) => renderWorkers(body.workers, jb.jobs));
+    loadLaunches();
+    renderUsage(body.usage);
+  });
+}
+
+function loadConfig() {
+  api("/api/config").then(({ body }) => {
+    if (!body.ok) { renderError(body.error); return; }
+    let p = "";
+    Object.keys(body.providers).forEach(name => {
+      const pr = body.providers[name];
+      p += "<div class='kv'><b>" + esc(name) + "</b> " + esc(pr.type) + " — key: "
+        + (pr.key_present === null ? "n/a" : "<span class='" + (pr.key_present ? "ok-yes'>present" : "ok-no'>missing") + "</span>") + "</div>";
+    });
+    p += "<div class='kv' style='margin-top:8px'><b>tasks</b></div>";
+    Object.keys(body.tasks).forEach(name => {
+      const t = body.tasks[name];
+      p += "<div class='kv'><b>" + esc(name) + "</b> " + esc(t.provider) + (t.model ? " / " + esc(t.model) : "") + "</div>";
+    });
+    if (body.is_example_providers) p += "<div class='kv'><b></b><span class='ok-no'>using providers.example.yml (no real config/providers.yml)</span></div>";
+    document.getElementById("cfgProviders").innerHTML = p;
+
+    let s = "<div class='kv'><b>search.provider</b> " + esc(body.search.provider) + " — key: "
+      + (body.search.key_present === null ? "n/a" : (body.search.key_present ? "<span class='ok-yes'>present</span>" : "<span class='ok-no'>missing</span>")) + "</div>"
+      + "<div class='kv'><b>fetch.cache_dir</b> " + esc(body.fetch.cache_dir) + "</div>"
+      + "<div class='kv'><b>index.backend</b> " + esc(body.index.backend) + "</div>"
+      + "<div class='kv'><b>official snapshot</b> " + (body.index.official_snapshot_present ? "<span class='ok-yes'>present</span>" : "<span class='ok-no'>missing</span>")
+      + " (" + esc(body.index.official_snapshot || "not configured") + ")</div>"
+      + "<div class='kv'><b>custom dictionaries</b> " + body.index.custom.map(c => esc(c.origin) + (c.exists ? "" : " (missing)")).join(", ") + "</div>";
+    document.getElementById("cfgSearch").innerHTML = s;
+
+    const o = body.sources.official;
+    document.getElementById("cfgOfficial").innerHTML =
+      "<div class='kv'><b>api</b> " + esc(o.api || "") + "</div>"
+      + "<div class='kv'><b>key</b> " + (o.key_present === null ? "n/a" : (o.key_present ? "<span class='ok-yes'>present</span>" : "<span class='ok-no'>missing</span>")) + "</div>"
+      + "<div class='kv'><b>refresh_days</b> " + esc(o.refresh_days) + "</div>";
+
+    const th = body.thresholds;
+    document.getElementById("cfgThresholds").innerHTML =
+      "<div class='kv'><b>calibrated</b> " + (th.calibrated ? "<span class='ok-yes'>true</span>" : "<span class='ok-no'>false</span>") + "</div>"
+      + "<div class='kv'><b>calibration_archive</b> " + esc(th.calibration_archive || "(none)") + "</div>"
+      + "<div class='kv'><b>target precision</b> " + esc(th.target_precision) + "</div>";
+  });
+}
+
+loadToday();
+setInterval(loadToday, 2500);
+</script>
+</body>
+</html>

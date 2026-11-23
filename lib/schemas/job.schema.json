@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://motherhacker.me/cpe-ops/schemas/job.schema.json",
+  "title": "cpe-ops job",
+  "description": "One execution of a pipeline stage on one record. ARCHITECTURE.md section 6.10. Jobs are the ledger: workers panel, progress and usage are read from them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "job_id", "record", "origin", "stage", "status", "steps", "started_at", "updated_at", "finished_at", "usage", "trigger", "error"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "job_id": {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}-(l0|l1|l2|generate|ingest|calibrate)(-[a-z_]+)?$",
+               "description": "<UTC timestamp>-<record id prefix>-<stage>[-<component>]"},
+    "record": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "origin": {"type": "string", "minLength": 1},
+    "stage": {"enum": ["l0", "l1", "l2", "generate", "ingest", "calibrate"]},
+    "component": {"type": ["string", "null"], "enum": ["vendor", "product", "part", "update", "target_sw", "target_hw", null]},
+    "status": {"enum": ["queued", "running", "done", "failed", "cancelled"]},
+    "steps": {
+      "type": "array",
+      "description": "Append-only; the last entry is what the Workers panel shows.",
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "at"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "maxLength": 120},
+          "at": {"type": "string", "format": "date-time"},
+          "progress": {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "started_at": {"type": ["string", "null"], "format": "date-time"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "finished_at": {"type": ["string", "null"], "format": "date-time"},
+    "usage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["calls", "in", "out"],
+      "properties": {
+        "calls": {"type": "integer", "minimum": 0},
+        "in": {"type": "integer", "minimum": 0},
+        "out": {"type": "integer", "minimum": 0},
+        "reasoning": {"type": "integer", "minimum": 0},
+        "transport_failures": {"type": "integer", "minimum": 0,
+                               "description": "Calls that never reached the model (dead endpoint, 401, timeout). Not counted in calls; bounded by policy.budget.transport_failures_per_record (session 3)."},
+        "provider": {"type": ["string", "null"]},
+        "model": {"type": ["string", "null"]},
+        "latency_ms": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "trigger": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {"enum": ["human", "batch", "policy"]},
+        "identity": {"type": ["string", "null"]},
+        "batch_id": {"type": ["string", "null"]}
+      }
+    },
+    "retry_of": {"type": ["string", "null"]},
+    "error": {"type": ["string", "null"]}
+  },
+  "allOf": [
+    {"if": {"properties": {"status": {"enum": ["done", "failed", "cancelled"]}}},
+     "then": {"properties": {"finished_at": {"type": "string"}}}},
+    {"if": {"properties": {"status": {"const": "failed"}}},
+     "then": {"properties": {"error": {"type": "string", "minLength": 1}}}},
+    {"if": {"properties": {"trigger": {"properties": {"kind": {"const": "human"}}, "required": ["kind"]}}},
+     "then": {"properties": {"trigger": {"required": ["identity"], "properties": {"identity": {"type": "string", "minLength": 1}}}}}}
+  ]
+}

@@ -1,0 +1,128 @@
+# cpe-ops aggregator domains (ARCHITECTURE.md 4.3)
+#
+# Domains that are NEVER used as vendor evidence: they host software they
+# do not make (download portals, catalogues, package indexes, forges,
+# vulnerability databases, encyclopaedias, app stores, forums, news).
+# They stay fetchable as L2 context when fetch.allow_non_vendor_domains is
+# true, but they are appended after every non-aggregator URL and never
+# produce the L1 vendor candidate.
+#
+# One domain per line; "#" starts a comment. An entry may be a host
+# (nvd.nist.gov) or a registrable domain (github.com): a URL matches when
+# the entry equals the host or any of its parent domains. Matching is
+# cpeops.search.base.is_aggregator; the registrable-domain heuristic is
+# documented in the same module (no Public Suffix List dependency).
+#
+# Adding or removing a line changes which pages can become vendor
+# evidence: it is a recorded decision (ROADMAP), not a tweak.
+
+# --- vulnerability and CPE databases ---------------------------------
+nvd.nist.gov
+nist.gov
+cve.mitre.org
+cve.org
+mitre.org
+cvedetails.com
+vulmon.com
+vuldb.com
+opencve.io
+security-tracker.debian.org
+exploit-db.com
+rapid7.com
+tenable.com
+snyk.io
+osv.dev
+first.org
+
+# --- forges and package indexes --------------------------------------
+github.com
+githubusercontent.com
+gitlab.com
+bitbucket.org
+sourceforge.net
+codeberg.org
+gitee.com
+pypi.org
+npmjs.com
+rubygems.org
+crates.io
+packagist.org
+nuget.org
+maven.org
+mvnrepository.com
+hub.docker.com
+launchpad.net
+savannah.gnu.org
+
+# --- download portals and software catalogues ------------------------
+softpedia.com
+filehippo.com
+softonic.com
+download.cnet.com
+cnet.com
+majorgeeks.com
+sourceforge.io
+uptodown.com
+filehorse.com
+oldversion.com
+portableapps.com
+ninite.com
+chocolatey.org
+community.chocolatey.org
+winget.run
+alternativeto.net
+slant.co
+capterra.com
+g2.com
+getapp.com
+trustradius.com
+
+# --- app stores and marketplaces -------------------------------------
+apps.microsoft.com
+apps.apple.com
+play.google.com
+marketplace.visualstudio.com
+addons.mozilla.org
+chromewebstore.google.com
+chrome.google.com
+snapcraft.io
+flathub.org
+
+# --- encyclopaedias, wikis, docs farms -------------------------------
+wikipedia.org
+wikimedia.org
+wikidata.org
+fandom.com
+everybodywiki.com
+dbpedia.org
+
+# --- forums, Q&A, aggregated news and blogs --------------------------
+stackoverflow.com
+stackexchange.com
+superuser.com
+serverfault.com
+reddit.com
+news.ycombinator.com
+quora.com
+medium.com
+dev.to
+blogspot.com
+wordpress.com
+substack.com
+linkedin.com
+facebook.com
+twitter.com
+x.com
+youtube.com
+
+# --- linux distributions repackaging third-party software ------------
+packages.debian.org
+packages.ubuntu.com
+archlinux.org
+aur.archlinux.org
+pkgs.org
+repology.org
+rpmfind.net
+fedoraproject.org
+opensuse.org
+nixos.org

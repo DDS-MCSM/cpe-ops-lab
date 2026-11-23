@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://motherhacker.me/cpe-ops/schemas/custom_dictionary.schema.json",
+  "title": "cpe-ops custom dictionary entry",
+  "description": "One line of dictionaries/custom/<origin>.jsonl. ARCHITECTURE.md section 6.6: the first four keys are exactly the official snapshot's record shape (cpeName, cpeNameId, title, deprecated) so one loader serves both sources; the rest is provenance. Written only by `cpeops ingest` from VALIDATED records (or by the one-shot NIE migration).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cpeName", "cpeNameId", "title", "deprecated", "origin", "validated_by", "validated_at", "published_at"],
+  "properties": {
+    "cpeName": {"type": "string", "pattern": "^cpe:2\\.3:[aoh]:", "description": "CPE 2.3 formatted string; passes cpegen.validator."},
+    "cpeNameId": {"type": "string", "pattern": "^custom:[a-z0-9_.-]+:[0-9]{6}$", "description": "custom:<origin>:<6-digit sequence>; unique within the file."},
+    "title": {"type": "string", "minLength": 1},
+    "deprecated": {"type": "boolean"},
+    "superseded_by": {"type": ["string", "null"], "pattern": "^cpe:2\\.3:[aoh]:", "description": "Official cpeName that later appeared for this entry; the index then prefers the official name."},
+    "origin": {"type": "string", "pattern": "^[a-z0-9_.-]+$", "description": "motherhacker for the community file; the client/origin name otherwise (HDATA, outside the repo)."},
+    "case": {"enum": ["A", "B", "C", null], "description": "Generation case (section 4.6); null for entries minted before cpe-ops (NIE migration)."},
+    "record": {"type": ["string", "null"], "pattern": "^[0-9a-f]{16}$", "description": "input_id of the VALIDATED record that produced the entry; null for migrated NIEs."},
+    "validated_by": {"type": "string", "minLength": 1},
+    "validated_at": {"type": "string", "format": "date-time"},
+    "published_at": {"type": "string", "format": "date-time"},
+    "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}},
+    "notes": {"type": ["string", "null"], "description": "Free-text evidence summary of the NIE ceremony (legacy CSV column)."},
+    "motivating_titles": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "migrated_from": {"type": ["string", "null"], "description": "Source file of a migrated entry."}
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object", "additionalProperties": false,
+      "required": ["url", "snippet"],
+      "properties": {
+        "url": {"type": "string", "format": "uri"},
+        "snippet": {"type": "string", "minLength": 1},
+        "fetched_at": {"type": "string", "format": "date-time"},
+        "verified": {"type": "boolean"}
+      }
+    }
+  }
+}

@@ -1,0 +1,45 @@
+# cpe-ops thresholds — ARCHITECTURE.md section 10.
+#
+# calibrated: false means these are the constants already validated on the
+# 7 playbook cases and the 10k RAW pilot (cpegen.matcher: MIN_DICE 0.60,
+# WEAK_DICE 0.85, MARGIN_AUTO 0.10, MARGIN_REVIEW 0.05; ROADMAP 9.1, zero
+# regressions), expressed per component — NOT a statistical calibration.
+# `cpeops batch` prints this flag in its header until a real-inventory
+# calibration (section 10.2, HDATA-private sample, aggregates only in
+# data/benchmarks/) flips it. Changing any value here requires a benchmark
+# archive under data/benchmarks/ and a ROADMAP decision line (AGENTS.md).
+#
+# Local overrides (never committed): config/thresholds.local.yml.
+
+version: 1
+calibrated: true
+calibration_archive: data/benchmarks/2026-09-01-calibration-rawTFM-pc   # S-7 (F10.7): first real-inventory
+                                      # calibration, rawTFM blind+assisted gold (F10.5). No value below
+                                      # changed -- see the archive's "Reading": the blind lane (the only
+                                      # lane free of confirm-tautology) has too few high-confidence titles
+                                      # per component (n=4-7 of 30) to move a threshold past the 0.95
+                                      # precision target one way or the other (ROADMAP decision, S-7).
+
+components:
+  # resolve:       minimum confidence for a component to count as resolved
+  #                (record-level RESOLVED needs every active component >= resolve,
+  #                a valid bound CPE, and version_source in {dict, range} or '*').
+  # candidate_min: minimum confidence for a component to enter a CANDIDATE proposal.
+  part:    {resolve: 0.85, candidate_min: 0.70}
+  vendor:  {resolve: 0.85, candidate_min: 0.60}
+  product: {resolve: 0.85, candidate_min: 0.60}
+  version: {resolve: 0.75, candidate_min: 0.75}   # regex from input; '*' counts as 1.0
+
+# Dice bands (cpegen.matcher constants, mirrored here for the record — the
+# matcher is frozen and remains the source for L0; cpeops.resolve reads these
+# only to map decide() bands to per-component confidences).
+dice:      {min: 0.60, weak: 0.85, margin_auto: 0.10, margin_review: 0.05}
+
+# Policy caps, not measurements: they encode "cannot resolve on its own".
+l1:        {confidence_cap: 0.50}
+l2:        {confidence_cap: 0.85, unverified_cap: 0.40}
+generate:  {vendor_variant_block: 0.70}
+
+# Calibration target (section 10.2 step 4): per component, the lowest
+# threshold whose precision on the labelled sample is >= this value.
+targets:   {precision: 0.95}

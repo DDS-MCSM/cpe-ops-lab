@@ -1,0 +1,17 @@
+{
+  "source": "https://github.com/ubisoft/vulnmine/blob/master/data/csv/v_GS_ADD_REMOVE_PROGRAMS.csv",
+  "source_download_url": "https://raw.githubusercontent.com/ubisoft/vulnmine/master/data/csv/v_GS_ADD_REMOVE_PROGRAMS.csv",
+  "source_sha256": "6293b91fa4ba63ca26c1aa0a8f22882431f5fefefb3d8f6fb97fec1e3e215d4b",
+  "fetched_at": "2026-09-09T00:00:00Z",
+  "rows_read": 75757,
+  "universe_unique_titles": 10671,
+  "seed": 42,
+  "n": 175,
+  "method": "Ubisoft's vulnmine repository (Apache-2.0, public) ships this file as a worked example of a real Microsoft SCCM 'Add/Remove Programs' inventory export (v_GS_ADD_REMOVE_PROGRAMS view: ResourceID | GroupID | RevisionID | AgentID | TimeStamp | DisplayName0 | InstallDate0 | ProdID0 | Publisher0 | Version0), UTF-16 encoded, pipe-delimited. Parsed with Python's csv module (delimiter='|'); for each row, title = '<DisplayName0> <Version0>' (or just DisplayName0 when it already ends with the version string, avoiding duplication), deduplicated by exact title text (same install appears once per machine/ResourceID in the source). random.Random(42).sample(n=175) over the deduplicated universe. This mirrors exactly the shape of the project's own baseline data (rawPC/rawTFM SCCM exports) and of F-17's decision to keep titles as the raw concatenation the source gives, not a cleaned one.",
+  "no_personal_or_client_data": true,
+  "notes": [
+    "Public open-source repository (github.com/ubisoft/vulnmine, Apache-2.0); sample inventory data the project ships for its own tests/demos, not a real client or personal machine inventory.",
+    "Superseded an earlier attempt sampling from Debian's Packages index: that resolved 0/175 titles 'for free' at L0 (Debian package names are mostly outside NVD's CPE coverage). This source is a genuine SCCM export of named, versioned commercial/OSS software, closer to what L0 actually resolves for free in production (see data/benchmarks/2026-09-01-per-origin-pc/).",
+    "The raw source CSV (~23MB) is not committed; only the derived sample and this PROVENANCE.md are."
+  ]
+}
