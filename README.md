@@ -133,6 +133,33 @@ cpeops --data out\prova export --results out\prova\results.csv
 
 Genera un `results.csv` amb una fila per registre (`title`, `vendor`, `product`, `version`, `cpe`, `valid`, `rule`…).
 
+## 8. Revisa a mà els títols no resolts
+
+Després del pas 5 hi haurà títols que queden `UNRESOLVED` o `UNVERIFIED`. Els pots revisar a mà amb el segon portal de l'eina, `review`: mostra un títol cada vegada, et deixa marcar-hi el vendor, el producte i la versió, cerca al diccionari oficial mentre escrius i construeix el CPE amb el mateix validador.
+
+**1. Exporta els títols no resolts** de la carpeta de dades de l'exercici:
+
+```powershell
+New-Item -ItemType Directory -Force out\review
+cpeops --data out\prova export --results out\review\unresolved.csv --state UNRESOLVED UNVERIFIED
+```
+
+**2. Converteix-los en una cua de revisió** (`--n-random 100000` vol dir «tots»; el diccionari hi afegeix suggeriments):
+
+```powershell
+cpeops sample --input out\review\unresolved.csv --output out\review\queue.csv --origin demo --n-random 100000 --n-hard 0 --dict out\prova\data\cache\cpe_dictionary.jsonl.gz
+```
+
+**3. Obre el portal de revisió** sobre aquesta cua:
+
+```powershell
+cpeops review --queue out\review\queue.csv --identity <el-teu-nom> --port 9000 --terms out\prova\data\cache\cpe_terms.json.gz --dict out\prova\data\cache\cpe_dictionary.jsonl.gz
+```
+
+Obre `http://127.0.0.1:9000/`. Atura el servidor amb `Ctrl+C`. Les opcions `--terms` i `--dict` són necessàries perquè `review` busca el diccionari a l'arrel del repositori i no a la carpeta de dades de l'exercici.
+
+> **El que decideixes a `review` es desa a la cua** (`out\review\queue.csv`: veredicte, títol anotat i CPE), **no als registres de `cpeops`**. El portal del pas 6 i el `results.csv` del pas 7 no canvien. Els dos portals són independents: `review` serveix per estudiar i anotar els casos difícils, no per tancar-los dins del pipeline.
+
 ## Què hi ha al repositori
 
 | Ruta | Contingut |
