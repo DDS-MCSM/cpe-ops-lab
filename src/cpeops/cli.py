@@ -61,7 +61,7 @@ from pathlib import Path
 from cpegen.dictionary import LocalDictionary
 
 from . import __version__
-from .config import ConfigError, Paths, load_dotenv, load_settings, load_thresholds
+from .config import ConfigError, Paths, env_name_for_display, load_dotenv, load_settings, load_thresholds
 from .dictionaries import CustomDictionaryError, load_custom_schema, migrate_nie
 from .integrity import run as run_integrity
 from .jobs import JobError, JobStore, parse_since, render_jobs, render_usage
@@ -300,7 +300,7 @@ def _l1_factory(args, paths, store, tracker, jobs, settings, thresholds, aggrega
         api_key = os.environ.get(search_cfg.api_key_env)
         if not api_key:
             raise CliError(f"search.provider = {search_cfg.provider}: "
-                           f"${search_cfg.api_key_env} is not set")
+                           f"${env_name_for_display(search_cfg.api_key_env)} is not set")
         if search_cfg.provider == "brave":
             from .search.brave import BraveSearch
             provider = BraveSearch(api_key=api_key, max_results=search_cfg.max_results)

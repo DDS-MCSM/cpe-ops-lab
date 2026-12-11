@@ -52,7 +52,7 @@ from cpegen.providers import (AnthropicProvider, LMStudioProvider, OpenAICompatP
                               request_timeout)
 
 from . import schema as cs
-from .config import ConfigError, ProviderConfig, Settings, TaskConfig
+from .config import ConfigError, ProviderConfig, Settings, TaskConfig, env_name_for_display
 from .jobs import Job
 from .records import atomic_write_text, utc_now
 
@@ -510,7 +510,8 @@ def build_provider(config: ProviderConfig, model: str | None, *,
         return ChatAdapter(inner, config, model)
     if config.type == "anthropic":
         if not api_key:
-            raise ConfigError(f"providers.{config.name}: ${config.api_key_env or 'ANTHROPIC_API_KEY'} is not set")
+            raise ConfigError(f"providers.{config.name}: "
+                              f"${env_name_for_display(config.api_key_env or 'ANTHROPIC_API_KEY')} is not set")
         inner = AnthropicProvider(model=model, api_key=api_key)
         return ChatAdapter(inner, config, model)
     raise ConfigError(f"providers.{config.name}: unsupported type {config.type!r}")

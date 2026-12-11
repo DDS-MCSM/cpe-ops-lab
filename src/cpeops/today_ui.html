@@ -571,13 +571,17 @@ function loadConfig() {
     Object.keys(body.providers).forEach(name => {
       const pr = body.providers[name];
       p += "<div class='kv'><b>" + esc(name) + "</b> " + esc(pr.type) + " — key: "
-        + (pr.key_present === null ? "n/a" : "<span class='" + (pr.key_present ? "ok-yes'>present" : "ok-no'>missing") + "</span>") + "</div>";
+        + (pr.key_present === null ? "n/a" : "<span class='" + (pr.key_present ? "ok-yes'>present" : "ok-no'>missing") + "</span>")
+        + (pr.secret_in_config ? " <span class='ok-no'>\u26a0 api_key_env is not a variable name (a key pasted in the file?): put the name there and the key in .env</span>" : "")
+        + "</div>";
     });
     p += "<div class='kv' style='margin-top:8px'><b>tasks</b></div>";
     Object.keys(body.tasks).forEach(name => {
       const t = body.tasks[name];
       p += "<div class='kv'><b>" + esc(name) + "</b> " + esc(t.provider) + (t.model ? " / " + esc(t.model) : "") + "</div>";
     });
+    if ((body.secrets_in_config || []).length) p += "<div class='kv'><b></b><span class='ok-no'>\u26a0 not a variable name: "
+      + body.secrets_in_config.map(esc).join(", ") + " — the value is hidden here and is never used as a key</span></div>";
     if (body.is_example_providers) p += "<div class='kv'><b></b><span class='ok-no'>using providers.example.yml (no real config/providers.yml)</span></div>";
     document.getElementById("cfgProviders").innerHTML = p;
 

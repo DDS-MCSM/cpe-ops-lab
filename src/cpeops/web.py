@@ -68,7 +68,7 @@ from cpegen.dictionary.index import _dict_key
 from cpegen.wfn import split_formatted_string
 
 from . import yamlish
-from .config import ALL_COMPONENTS, ConfigError, Paths, Settings, Thresholds, load_settings
+from .config import ALL_COMPONENTS, ConfigError, Paths, Settings, Thresholds, is_env_name, load_settings
 from .export import BLIND_FINAL_VERDICTS, read_queue_csv
 from .jobs import JobStore, parse_since, tokens_of
 from .launcher import BATCH_STAGES, DEFAULT_LOG_TAIL, Launcher, LauncherError
@@ -463,6 +463,8 @@ def _key_present(env_name: "str | None") -> "bool | None":
     import os
     if not env_name:
         return None
+    if not is_env_name(env_name):       # a key pasted where a name belongs: not a name, so no key
+        return False
     return env_name in os.environ and bool(os.environ[env_name])
 
 
@@ -470,11 +472,25 @@ def config_snapshot(paths: Paths, settings: Settings, thresholds: Thresholds) ->
     """``GET /api/config`` (§4.9): what is wired, key *presence* only —
     never a provider base URL's credentials nor an env var's value."""
     providers = {}
+    # Places where ``api_key_env`` holds something that is not a variable
+    # name (most likely the key itself). The value is never returned.
+    secrets: list[str] = []
+
+    def env_name(where: str, value: Any) -> "str | None":
+        if value is None or value == "":
+            return None
+        if is_env_name(value):
+            return value
+        secrets.append(where)
+        return None
+
     for name, raw in settings.section("providers").items():
         if not isinstance(raw, dict):
             continue
+        shown = env_name(f"providers.{name}.api_key_env", raw.get("api_key_env"))
         providers[name] = {"type": raw.get("type"), "base_url": raw.get("base_url"),
-                           "api_key_env": raw.get("api_key_env"),
+                           "api_key_env": shown,
+                           "secret_in_config": bool(raw.get("api_key_env")) and shown is None,
                            "key_present": _key_present(raw.get("api_key_env"))}
     tasks = {}
     for name, raw in settings.section("tasks").items():
@@ -485,6 +501,8 @@ def config_snapshot(paths: Paths, settings: Settings, thresholds: Thresholds) ->
     index = settings.section("index")
     official = settings.section("sources").get("official") or {}
     snapshot_path = settings.official_snapshot(paths)
+    env_name("search.api_key_env", search.api_key_env)
+    env_name("sources.official.api_key_env", official.get("api_key_env"))
     custom = []
     for path in settings.custom_dictionaries(paths):
         custom.append({"path": str(path), "exists": path.is_file(),
@@ -507,6 +525,7 @@ def config_snapshot(paths: Paths, settings: Settings, thresholds: Thresholds) ->
                       "calibration_archive": thresholds.raw.get("calibration_archive"),
                       "target_precision": (thresholds.raw.get("targets") or {}).get("precision")},
         "is_example_providers": settings.is_example,
+        "secrets_in_config": secrets,
     }
 
 

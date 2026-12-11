@@ -479,6 +479,27 @@ def load_settings(paths: Paths, path: Path | str | None = None) -> Settings:
     return settings
 
 
+# ------------------------------------------------- api_key_env hygiene
+#
+# ``api_key_env`` must hold the *name* of an environment variable. A key
+# pasted there instead (seen live 2026-12-12) is never read as a key, and
+# every place that prints the "name" would print the secret. Anything that
+# is not an UPPER_SNAKE name of sane length is treated as a secret: never
+# shown, never logged.
+
+_ENV_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
+ENV_NAME_PLACEHOLDER = "<api_key_env is not a variable name>"
+
+
+def is_env_name(value: Any) -> bool:
+    return isinstance(value, str) and bool(_ENV_NAME_RE.match(value))
+
+
+def env_name_for_display(value: Any) -> str:
+    """``value`` when it is a variable name, a fixed placeholder otherwise."""
+    return value if is_env_name(value) else ENV_NAME_PLACEHOLDER
+
+
 # ---------------------------------------------------------------- .env
 
 _DOTENV_LINE = re.compile(r"^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$")
