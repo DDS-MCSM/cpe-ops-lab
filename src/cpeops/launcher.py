@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -138,6 +139,12 @@ class Launcher:
     clock: Callable[[], datetime] = _default_clock
     _queue: list[str] = field(default_factory=list)
     _launches: dict[str, Launch] = field(default_factory=dict)
+    # The web server answers each request on its own thread and every poll
+    # pumps the queue: two polls that saw the same finished process both
+    # wrote its state file through the same ``.tmp`` name, and the second
+    # ``os.replace`` failed (FileNotFoundError, seen live 2026-12-11 on a
+    # launch that failed at once). One pump at a time.
+    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
     def _now(self) -> datetime:
         return self.clock()
@@ -203,6 +210,12 @@ class Launcher:
 
     def launch(self, *, record_ids: list[str], stage: str, identity: str,
               provider: str | None = None, model: str | None = None) -> Launch:
+        with self._lock:
+            return self._launch(record_ids=record_ids, stage=stage, identity=identity,
+                                provider=provider, model=model)
+
+    def _launch(self, *, record_ids: list[str], stage: str, identity: str,
+                provider: str | None = None, model: str | None = None) -> Launch:
         """Queue one launch and pump immediately — with an empty queue and
         a free concurrency slot this starts the subprocess synchronously,
         same as before this module existed (§2: "no change to the
@@ -253,8 +266,9 @@ class Launcher:
         """Reap any launch whose process has exited, then start as many
         queued launches as the concurrency budget allows. Called from
         every request instead of a background thread (module doc)."""
-        self._reap()
-        self._start_next()
+        with self._lock:
+            self._reap()
+            self._start_next()
 
     def _running(self) -> list[Launch]:
         return [l for l in self._launches.values() if l.state == "running"]

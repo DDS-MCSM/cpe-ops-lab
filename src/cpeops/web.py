@@ -492,7 +492,8 @@ def config_snapshot(paths: Paths, settings: Settings, thresholds: Thresholds) ->
     return {
         "providers": providers,
         "tasks": tasks,
-        "search": {"provider": search.provider, "key_present": _key_present(search.api_key_env),
+        "search": {"provider": search.provider, "key_present": (None if search.provider in ("session", "none")
+                                  else _key_present(search.api_key_env)),
                   "cache_dir": search.cache_dir, "ttl_days": search.ttl_days},
         "fetch": {"cache_dir": fetch.cache_dir, "max_urls": fetch.max_urls},
         "index": {"backend": index.get("backend") or "local",
