@@ -88,7 +88,8 @@
     <p class="muted">PENDING / UNRESOLVED / UNVERIFIED — launch Enrich (L0/L1/L2) on one record.
       &nbsp; state <select id="fltState" class="small"></select>
       &nbsp; reason <select id="fltReason" class="small"></select>
-      &nbsp; <span id="pipeCount"></span></p>
+      &nbsp; <span id="pipeCount"></span>
+      &nbsp; <span id="pipeModel" class="muted"></span></p>
     <table id="tblPipeline"><tr><th>input</th><th>state</th><th>reason</th><th>tag</th><th>updated</th><th>action</th></tr></table>
   </div>
 
@@ -116,6 +117,14 @@
   </div>
 
   <div id="sec-config" class="section">
+    <h2>Models per task</h2>
+    <p class="muted">Models offered by the local server (embeddings left out). <b>enrich-l2</b>: the choice is what
+      Enrich sends from now on, saved or not. <b>generate-b / generate-c</b> run outside this portal
+      (<code>cpeops generate</code>): they only change once applied.</p>
+    <div id="cfgModels"></div>
+    <p><button id="btnModelsRefresh">Refresh models</button>
+       <button id="btnModelsApply" disabled>Apply changes (write providers.yml)</button>
+       <span id="cfgModelsNote" class="muted"></span></p>
     <h2>Providers &amp; tasks</h2>
     <div id="cfgProviders"></div>
     <h2>Search / fetch / index</h2>
@@ -162,7 +171,7 @@ document.querySelectorAll("#sidebar nav a").forEach(a => {
     document.querySelectorAll(".section").forEach(x => x.classList.remove("active"));
     a.classList.add("active");
     document.getElementById("sec-" + a.dataset.section).classList.add("active");
-    if (a.dataset.section === "config") loadConfig();
+    if (a.dataset.section === "config") { loadConfig(); loadModels(); }
   };
 });
 
@@ -178,11 +187,13 @@ function submitVerdict(payload, onDone) {
 
 function launchJob(recordId, stage) {
   api("/api/jobs", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ record_ids: [recordId], stage: stage }) })
+      body: JSON.stringify(Object.assign({ record_ids: [recordId], stage: stage },
+                                         l2Override() ? { model: l2Override() } : {})) })
     .then(({ body }) => {
       if (!body.ok) { renderError(body.error); return; }
       const status = body.state === "queued" ? "queued (position " + body.position + ")" : "running (pid " + body.pid + ")";
-      renderNotice(stage + " on " + recordId + " -> " + status + ", batch " + (body.batch_id || "?") + " — see Workers > Launches"
+      renderNotice(stage + " on " + recordId + (body.model ? " [model " + body.model + "]" : "") + " -> " + status
+        + ", batch " + (body.batch_id || "?") + " — see Workers > Launches"
         + (body.log ? " · log: " + body.log : ""));
       setTimeout(loadToday, 1500);
     });
@@ -462,9 +473,100 @@ function loadToday() {
   });
 }
 
+// ---- models per task (Config). The lists come from GET /api/models (the
+// portal asks the local server; the browser cannot, cross-origin). The
+// choice lives in this page until "Apply changes" writes providers.yml.
+let cfgTasks = {};        // tasks as /api/config reports them (the file on disk)
+let cfgFile = "";
+let cfgModels = null;     // /api/models reply, null until first loaded
+let modelChoice = {};     // task -> model id picked here and not applied yet
+
+function pendingModels() {
+  return Object.keys(modelChoice).filter(t => cfgTasks[t] && modelChoice[t] !== cfgTasks[t].model);
+}
+// Model that Enrich sends: only when the enrich-l2 choice differs from the file.
+function l2Override() {
+  const t = cfgTasks["enrich-l2"], c = modelChoice["enrich-l2"];
+  return t && c && c !== t.model ? c : null;
+}
+function renderPipeModel() {
+  const t = cfgTasks["enrich-l2"], el = document.getElementById("pipeModel");
+  if (!t || !t.model) { el.textContent = ""; return; }
+  el.textContent = l2Override() ? "L2 model: " + l2Override() + " (this session, not saved)"
+                                : "L2 model: " + t.model + " (providers.yml)";
+}
+function renderModels() {
+  const box = document.getElementById("cfgModels");
+  box.innerHTML = "";
+  Object.keys(cfgTasks).forEach(name => {
+    const t = cfgTasks[name];
+    if (!t.model || !t.provider || t.provider === "none") return;
+    const row = document.createElement("div"); row.className = "kv";
+    const b = document.createElement("b"); b.textContent = name; row.appendChild(b);
+    row.appendChild(document.createTextNode(t.provider + " "));
+    const list = cfgModels && cfgModels.providers ? cfgModels.providers[t.provider] : null;
+    if (!list) {
+      row.appendChild(document.createTextNode(t.model + (cfgModels ? "" : " (models not loaded yet)")));
+    } else if (!list.ok) {
+      const s = document.createElement("span"); s.className = "ok-no";
+      s.textContent = t.model + " — no model list: " + list.error; row.appendChild(s);
+    } else {
+      const sel = document.createElement("select"); sel.className = "small"; sel.dataset.task = name;
+      const ids = list.models.map(m => m.id);
+      const add = (id, label) => { const o = document.createElement("option"); o.value = id; o.textContent = label; sel.appendChild(o); };
+      if (ids.indexOf(t.model) < 0) add(t.model, t.model + "  \u26a0 not on the server");
+      list.models.slice().sort((x, y) => (y.state === "loaded") - (x.state === "loaded") || x.id.localeCompare(y.id))
+        .forEach(m => add(m.id, m.id + (m.state === "loaded" ? "  \u25cf loaded" : "") + (m.type && m.type !== "llm" ? "  [" + m.type + "]" : "")));
+      sel.value = modelChoice[name] || t.model;
+      sel.onchange = () => { modelChoice[name] = sel.value; renderModelsState(); };
+      row.appendChild(sel);
+      if (ids.indexOf(t.model) < 0) {
+        const w = document.createElement("span"); w.className = "ok-no";
+        w.textContent = " configured model is not on the server"; row.appendChild(w);
+      }
+    }
+    box.appendChild(row);
+  });
+  renderModelsState();
+}
+function renderModelsState() {
+  const pend = pendingModels();
+  document.getElementById("btnModelsApply").disabled = pend.length === 0;
+  document.getElementById("cfgModelsNote").textContent = pend.length
+    ? "not saved: " + pend.map(t => t + " -> " + modelChoice[t]).join("; ")
+    : (cfgFile ? "file: " + cfgFile : "");
+  renderPipeModel();
+}
+function loadModels() {
+  document.getElementById("cfgModelsNote").textContent = "asking the model server…";
+  return api("/api/models").then(({ body }) => {
+    if (!body.ok) { renderError(body.error); return; }
+    cfgModels = body; renderModels();
+  });
+}
+function applyModels() {
+  const pend = pendingModels();
+  let chain = Promise.resolve(), done = [], failed = [];
+  pend.forEach(task => {
+    chain = chain.then(() => api("/api/config/task-model", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task: task, model: modelChoice[task] }) })
+      .then(({ body }) => { if (body.ok) { done.push(task + " -> " + body.model); delete modelChoice[task]; }
+                            else failed.push(task + ": " + body.error); }));
+  });
+  chain.then(() => {
+    if (failed.length) renderError(failed.join(" | "));
+    if (done.length) renderNotice("providers.yml updated: " + done.join("; ") + " (previous file kept as providers.yml.bak)");
+    loadConfig();
+  });
+}
+document.getElementById("btnModelsRefresh").onclick = loadModels;
+document.getElementById("btnModelsApply").onclick = applyModels;
+
 function loadConfig() {
   api("/api/config").then(({ body }) => {
     if (!body.ok) { renderError(body.error); return; }
+    cfgTasks = body.tasks || {}; cfgFile = body.providers_file || "";
+    renderModels();
     let p = "";
     Object.keys(body.providers).forEach(name => {
       const pr = body.providers[name];
@@ -503,6 +605,7 @@ function loadConfig() {
 }
 
 loadToday();
+loadConfig();              // which model Enrich will use, shown in "In pipeline"
 setInterval(loadToday, 2500);
 </script>
 </body>

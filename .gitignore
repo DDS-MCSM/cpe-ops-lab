@@ -10,6 +10,8 @@ __pycache__/
 
 # Configuració local (pot dur claus per nom de variable) i sortides
 config/providers.yml
+config/providers.yml.bak
+config/providers.yml.tmp
 out/
 
 # Dades generades per cpeops (cada alumne les crea en el seu --data)

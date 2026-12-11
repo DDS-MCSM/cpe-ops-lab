@@ -54,8 +54,11 @@ terminal.
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -64,7 +67,8 @@ from urllib.parse import parse_qs, urlsplit
 from cpegen.dictionary.index import _dict_key
 from cpegen.wfn import split_formatted_string
 
-from .config import ALL_COMPONENTS, Paths, Settings, Thresholds
+from . import yamlish
+from .config import ALL_COMPONENTS, ConfigError, Paths, Settings, Thresholds, load_settings
 from .export import BLIND_FINAL_VERDICTS, read_queue_csv
 from .jobs import JobStore, parse_since, tokens_of
 from .launcher import BATCH_STAGES, DEFAULT_LOG_TAIL, Launcher, LauncherError
@@ -680,10 +684,180 @@ def handle_jobs_launch_log(state: WebState, launch_id: str, tail: int) -> dict[s
     return {"ok": True, "launch_id": launch_id, "tail": tail, "lines": lines}
 
 
+def _fresh_settings(state: WebState) -> Settings:
+    """The providers file as it is on disk *now*. The server loads it once
+    at start, but every launched ``cpeops batch`` reads it again: without
+    this the Config view showed the start-up model while Enrich ran the one
+    in the file. Falls back to the start-up settings if the file no longer
+    parses (the view then says so through ``/api/config`` errors elsewhere)."""
+    assert state.paths is not None and state.settings is not None
+    try:
+        return load_settings(state.paths, None if state.settings.is_example else state.settings.source)
+    except (ConfigError, yamlish.YamlError, OSError):
+        return state.settings
+
+
 def handle_config(state: WebState) -> dict[str, Any]:
     if state.paths is None or state.settings is None or state.thresholds is None:
         return {"ok": False, "error": "config: server started without --provider-config support"}
-    return {"ok": True, **config_snapshot(state.paths, state.settings, state.thresholds)}
+    settings = _fresh_settings(state)
+    return {"ok": True, "providers_file": str(settings.source),
+            **config_snapshot(state.paths, settings, state.thresholds)}
+
+
+# ------------------------------------------------- models per task (Config)
+#
+# GET /api/models lists what the local model server offers, so the Config
+# view can show a drop-down instead of a hand-typed id. The browser cannot
+# ask LM Studio itself (cross-origin), so the portal asks for it, only at
+# the base_url already written in the providers file.
+#
+# POST /api/config/task-model is the single place the portal writes
+# configuration: it replaces the value of the one active ``model:`` line of
+# one task, keeps every other byte (comments, commented alternatives, line
+# endings), leaves a ``.bak`` copy and refuses whenever the file is not in
+# the shape it expects.
+
+MODELS_TIMEOUT_S = 3.0
+MODEL_PROVIDER_TYPES = ("openai-compatible", "lmstudio")
+MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@/?+\-]*$")
+_TASKS_HEADER_RE = re.compile(r"^tasks:[ \t]*(#.*)?$")
+_TOP_LEVEL_RE = re.compile(r"^[^\s#]")
+_TASK_HEADER_RE = re.compile(r"^  ([A-Za-z0-9_\-]+):[ \t]*(#.*)?$")
+_MODEL_LINE_RE = re.compile(r"^(    model:[ \t]*)([^\s#]+)[ \t]*(#.*)?$")
+_CONFIG_WRITE_LOCK = threading.Lock()
+
+
+def _model_urls(base_url: str) -> list[tuple[str, str]]:
+    base = base_url.rstrip("/")
+    root = base[:-3] if base.endswith("/v1") else base
+    return [(root + "/api/v0/models", "lmstudio-native"),      # has type and loaded state
+            (root + "/v1/models", "openai-compatible")]        # ids only
+
+
+def list_models(base_url: str, *, timeout: float = MODELS_TIMEOUT_S) -> dict[str, Any]:
+    """Models a local server offers, embeddings left out. Tries LM Studio's
+    native listing first (it says which model is loaded), then the
+    OpenAI-compatible one. Never raises: ``ok: false`` with the last error."""
+    import requests
+    last = "no base_url"
+    for url, kind in _model_urls(base_url):
+        try:
+            reply = requests.get(url, timeout=timeout)
+            reply.raise_for_status()
+            data = reply.json().get("data")
+            if not isinstance(data, list):
+                raise ValueError("reply has no 'data' list")
+        except (requests.RequestException, ValueError, AttributeError) as exc:
+            last = f"{url}: {exc}"
+            continue
+        models = []
+        for item in data:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            if item.get("type") == "embeddings":
+                continue
+            models.append({"id": str(item["id"]), "type": item.get("type"), "state": item.get("state")})
+        return {"ok": True, "source": kind, "url": url, "models": models}
+    return {"ok": False, "error": last}
+
+
+def handle_models(state: WebState) -> dict[str, Any]:
+    """``GET /api/models``: one listing per provider that a task with a
+    model points at and that is a local server (has a ``base_url``)."""
+    if state.paths is None or state.settings is None:
+        return {"ok": False, "error": "models: server started without --provider-config support"}
+    settings = _fresh_settings(state)
+    providers = settings.section("providers")
+    wanted: list[str] = []
+    for raw in settings.section("tasks").values():
+        if isinstance(raw, dict) and raw.get("model") and raw.get("provider") not in (None, "none"):
+            name = str(raw["provider"])
+            if name not in wanted:
+                wanted.append(name)
+    out: dict[str, Any] = {}
+    for name in wanted:
+        conf = providers.get(name)
+        if not isinstance(conf, dict) or conf.get("type") not in MODEL_PROVIDER_TYPES or not conf.get("base_url"):
+            out[name] = {"ok": False, "error": "no local model listing for this provider"}
+            continue
+        out[name] = list_models(str(conf["base_url"]))
+    return {"ok": True, "providers": out}
+
+
+def _replace_task_model(text: str, task: str, model: str, stamp: str) -> tuple[str, str]:
+    """``text`` with the active ``model:`` of ``tasks.<task>`` set to
+    ``model``; returns ``(new_text, old_model)``. Raises ``ValueError``
+    whenever there is not exactly one place to write."""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(newline)
+    heads = [i for i, line in enumerate(lines) if _TASKS_HEADER_RE.match(line)]
+    if len(heads) != 1:
+        raise ValueError(f"expected one top-level 'tasks:' line, found {len(heads)}")
+    end = next((i for i in range(heads[0] + 1, len(lines)) if _TOP_LEVEL_RE.match(lines[i])), len(lines))
+    task_lines = [i for i in range(heads[0] + 1, end)
+                  if (m := _TASK_HEADER_RE.match(lines[i])) and m.group(1) == task]
+    if len(task_lines) != 1:
+        raise ValueError(f"expected one 'tasks.{task}' entry, found {len(task_lines)}")
+    block_end = next((i for i in range(task_lines[0] + 1, end) if _TASK_HEADER_RE.match(lines[i])), end)
+    hits = [i for i in range(task_lines[0] + 1, block_end) if _MODEL_LINE_RE.match(lines[i])]
+    if len(hits) != 1:
+        raise ValueError(f"expected one active 'model:' line under tasks.{task}, found {len(hits)}")
+    m = _MODEL_LINE_RE.match(lines[hits[0]])
+    old = m.group(2)
+    lines[hits[0]] = f"{m.group(1)}{model}   # set from the portal {stamp} (was {old})"
+    return newline.join(lines), old
+
+
+def handle_task_model(state: WebState, payload: dict[str, Any]) -> dict[str, Any]:
+    """``POST /api/config/task-model`` ``{task, model}``."""
+    if state.paths is None or state.settings is None:
+        return {"ok": False, "error": "config: server started without --provider-config support"}
+    task = str(payload.get("task") or "").strip()
+    model = str(payload.get("model") or "").strip()
+    if not MODEL_ID_RE.match(model):
+        return {"ok": False, "error": f"config: {model!r} is not a model id this portal will write"}
+    with _CONFIG_WRITE_LOCK:
+        settings = _fresh_settings(state)
+        if settings.is_example:
+            return {"ok": False, "error": "config: no config/providers.yml yet (the example file is never written); "
+                                         "copy providers.example.yml to providers.yml first"}
+        current = settings.section("tasks").get(task)
+        if not isinstance(current, dict) or current.get("provider") in (None, "none") or not current.get("model"):
+            return {"ok": False, "error": f"config: tasks.{task} has no model to change"}
+        source = settings.source
+        try:
+            before_bytes = source.read_bytes()
+            text = before_bytes.decode("utf-8")
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d") + f" by {state.identity}"
+            new_text, old = _replace_task_model(text, task, model, stamp)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return {"ok": False, "error": f"config: {source.name} not written: {exc}"}
+        if str(current["model"]) != old.strip("\"'"):
+            return {"ok": False, "error": f"config: {source.name} not written: the line found ({old}) is not "
+                                         f"the model in use ({current['model']})"}
+        if old.strip("\"'") == model:
+            return {"ok": True, "task": task, "model": model, "old": old, "changed": False, "file": str(source)}
+        # Round trip before touching the file: the new text must parse to the
+        # same configuration with only this one value different.
+        try:
+            expected = yamlish.loads(text)
+            expected["tasks"][task]["model"] = model
+            if yamlish.loads(new_text) != expected:
+                raise ValueError("the edited file would not parse to the same configuration")
+        except (yamlish.YamlError, ValueError, KeyError, TypeError) as exc:
+            return {"ok": False, "error": f"config: {source.name} not written: {exc}"}
+        backup = source.with_name(source.name + ".bak")
+        tmp = source.with_name(source.name + ".tmp")
+        try:
+            backup.write_bytes(before_bytes)
+            tmp.write_bytes(new_text.encode("utf-8"))
+            os.replace(tmp, source)
+        except OSError as exc:
+            return {"ok": False, "error": f"config: {source.name} not written: {exc}"}
+        state.settings = _fresh_settings(state)
+    return {"ok": True, "task": task, "model": model, "old": old, "changed": True,
+            "file": str(source), "backup": str(backup)}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -750,6 +924,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/api/config":
             self._send_json(handle_config(self.state), 200)
             return
+        if path == "/api/models":
+            self._send_json(handle_models(self.state), 200)
+            return
         m = RECORD_ID_RE.match(path)
         if m:
             result = handle_record(self.state, m.group(1))
@@ -759,7 +936,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlsplit(self.path).path
-        if path not in ("/api/verdict", "/api/jobs"):
+        if path not in ("/api/verdict", "/api/jobs", "/api/config/task-model"):
             self._send_json({"ok": False, "error": "not found"}, 404)
             return
         length = int(self.headers.get("Content-Length") or 0)
@@ -770,6 +947,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/verdict":
             result = handle_verdict(self.state, payload)
+        elif path == "/api/config/task-model":
+            result = handle_task_model(self.state, payload if isinstance(payload, dict) else {})
         else:
             result = handle_jobs_launch(self.state, payload)
         self._send_json(result, 200 if result.get("ok") else 422)
